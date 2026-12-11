@@ -15,16 +15,13 @@ from rubberlab.domain.formulation import (
     ResolvedIngredient,
     calculate_mass_balance,
     resolve_ingredients,
+    revise_ingredients,
     validate_create_payload,
 )
 from rubberlab.domain.units import (
-    FRACTION_TOLERANCE,
-    RUBBER_FAMILIES,
     canonical_decimal_str,
-    parse_family_assignment,
-    parse_set_spec,
-    to_kg,
     validate_family,
+    validate_strict_id,
 )
 from rubberlab.domain.validation import FIXED_STATUS, evaluate_readiness, evaluate_validation
 from rubberlab.reference import (
@@ -34,6 +31,9 @@ from rubberlab.reference import (
 )
 
 _MIGRATION_NAME_RE = re.compile(r"^\d{4}_.+\.sql$")
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+BUSY_TIMEOUT_MS = 10000
+BUSY_TIMEOUT_SECONDS = 10
 
 
 def _local_iso_now() -> str:
@@ -44,11 +44,76 @@ def default_migrations_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "database" / "migrations"
 
 
+def _expected_migration_files(migrations_dir: Path | None = None) -> list[Path]:
+    mig_dir = migrations_dir or default_migrations_dir()
+    return sorted(
+        p for p in mig_dir.iterdir() if p.is_file() and _MIGRATION_NAME_RE.match(p.name)
+    )
+
+
+def _check_sqlite_header(db_path: Path) -> None:
+    try:
+        with db_path.open("rb") as fh:
+            header = fh.read(len(_SQLITE_MAGIC))
+    except OSError as exc:
+        raise RubberlabError("DB_ERROR", f"Cannot read database file: {exc}") from exc
+    if header != _SQLITE_MAGIC:
+        raise RubberlabError("DB_ERROR", f"File is not a valid SQLite database: {db_path}")
+
+
+def _ensure_initialized(db_path: Path, migrations_dir: Path | None = None) -> None:
+    if db_path.is_dir():
+        raise RubberlabError("DB_ERROR", f"Database path is a directory: {db_path}")
+    if not db_path.exists():
+        raise RubberlabError("DB_NOT_INITIALIZED", f"Database does not exist: {db_path}")
+    try:
+        size = db_path.stat().st_size
+    except OSError as exc:
+        raise RubberlabError("DB_ERROR", f"Cannot stat database file: {exc}") from exc
+    if size == 0:
+        raise RubberlabError("DB_NOT_INITIALIZED", f"Database file is empty: {db_path}")
+    _check_sqlite_header(db_path)
+
+    expected = [p.name for p in _expected_migration_files(migrations_dir)]
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    con: sqlite3.Connection | None = None
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
+        con.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        has_table = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migration'"
+        ).fetchone()
+        if has_table is None:
+            raise RubberlabError(
+                "DB_NOT_INITIALIZED",
+                "Database has not been initialized (schema_migration table missing)",
+            )
+        applied = {row[0] for row in con.execute("SELECT filename FROM schema_migration").fetchall()}
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        if con is not None:
+            con.close()
+
+    missing = [name for name in expected if name not in applied]
+    if missing:
+        raise RubberlabError(
+            "DB_NOT_INITIALIZED",
+            f"Database is missing migrations: {', '.join(missing)}",
+        )
+
+
 def _connect(db_path: Path) -> sqlite3.Connection:
-    con = sqlite3.connect(str(db_path), isolation_level=None)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    return con
+    try:
+        con = sqlite3.connect(str(db_path), timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
+        con.row_factory = sqlite3.Row
+        con.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        con.execute("PRAGMA foreign_keys = ON")
+        return con
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database connection failed: {exc}") from exc
 
 
 def _split_sql_statements(sql_text: str) -> list[str]:
@@ -72,12 +137,26 @@ def _split_sql_statements(sql_text: str) -> list[str]:
 
 
 def init_db(db_path: Path, migrations_dir: Path | None = None) -> dict[str, Any]:
-    mig_dir = migrations_dir or default_migrations_dir()
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    if db_path.is_dir():
+        raise RubberlabError("DB_ERROR", f"Database path is a directory: {db_path}")
+    if db_path.exists():
+        try:
+            size = db_path.stat().st_size
+        except OSError as exc:
+            raise RubberlabError("DB_ERROR", f"Cannot stat database file: {exc}") from exc
+        if size > 0:
+            _check_sqlite_header(db_path)
+
+    migration_files = _expected_migration_files(migrations_dir)
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RubberlabError("DB_ERROR", f"Cannot create database parent directory: {exc}") from exc
+
     con = _connect(db_path)
     applied_now: list[str] = []
     try:
-        con.execute("BEGIN")
+        con.execute("BEGIN IMMEDIATE")
         try:
             con.execute(
                 """
@@ -89,7 +168,8 @@ def init_db(db_path: Path, migrations_dir: Path | None = None) -> dict[str, Any]
             )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
 
         already = {
@@ -97,15 +177,12 @@ def init_db(db_path: Path, migrations_dir: Path | None = None) -> dict[str, Any]
             for row in con.execute("SELECT filename FROM schema_migration").fetchall()
         }
 
-        migration_files = sorted(
-            p for p in mig_dir.iterdir() if p.is_file() and _MIGRATION_NAME_RE.match(p.name)
-        )
         for mig_file in migration_files:
             if mig_file.name in already:
                 continue
             sql_text = mig_file.read_text(encoding="utf-8")
             statements = _split_sql_statements(sql_text)
-            con.execute("BEGIN")
+            con.execute("BEGIN IMMEDIATE")
             try:
                 for stmt in statements:
                     con.execute(stmt)
@@ -116,8 +193,13 @@ def init_db(db_path: Path, migrations_dir: Path | None = None) -> dict[str, Any]
                 con.execute("COMMIT")
                 applied_now.append(mig_file.name)
             except Exception:
-                con.execute("ROLLBACK")
+                if con.in_transaction:
+                    con.execute("ROLLBACK")
                 raise
+    except RubberlabError:
+        raise
+    except (sqlite3.Error, OSError) as exc:
+        raise RubberlabError("DB_ERROR", f"Database migration error: {exc}") from exc
     finally:
         con.close()
 
@@ -228,12 +310,13 @@ def _validate_ingredient_references(
 
 
 def create_formulation(db_path: Path, payload: Any) -> dict[str, Any]:
+    _ensure_initialized(db_path)
     formulation_id, basis, raw_ingredients = validate_create_payload(payload)
     resolved = resolve_ingredients(basis, raw_ingredients)
 
     con = _connect(db_path)
     try:
-        con.execute("BEGIN")
+        con.execute("BEGIN IMMEDIATE")
         try:
             existing = con.execute(
                 "SELECT 1 FROM formulation WHERE formulation_id = ?",
@@ -264,8 +347,13 @@ def create_formulation(db_path: Path, payload: Any) -> dict[str, Any]:
             )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
 
@@ -273,10 +361,11 @@ def create_formulation(db_path: Path, payload: Any) -> dict[str, Any]:
 
 
 def import_reference(db_path: Path) -> dict[str, Any]:
+    _ensure_initialized(db_path)
     resolved = resolve_ingredients(REFERENCE_BASIS, REFERENCE_INGREDIENTS)
     con = _connect(db_path)
     try:
-        con.execute("BEGIN")
+        con.execute("BEGIN IMMEDIATE")
         try:
             existing = con.execute(
                 "SELECT 1 FROM formulation WHERE formulation_id = ?",
@@ -306,8 +395,13 @@ def import_reference(db_path: Path) -> dict[str, Any]:
             )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
 
@@ -324,10 +418,11 @@ def revise_formulation(
 ) -> dict[str, Any]:
     if reason is None or not reason.strip():
         raise RubberlabError("REASON_REQUIRED", "A non-empty --reason is required")
+    _ensure_initialized(db_path)
 
     con = _connect(db_path)
     try:
-        con.execute("BEGIN")
+        con.execute("BEGIN IMMEDIATE")
         try:
             form_row = con.execute(
                 "SELECT formulation_id FROM formulation WHERE formulation_id = ?",
@@ -359,101 +454,22 @@ def revise_formulation(
                 (latest_rev["revision_id"],),
             ).fetchall()
 
-            order: list[str] = []
-            by_family: dict[str, dict[str, Any]] = {}
-            for row in ing_rows:
-                fam = row["family"]
-                order.append(fam)
-                by_family[fam] = {
-                    "family": fam,
-                    "mass_kg": Decimal(row["mass_kg"]),
-                    "grade_id": row["grade_id"],
-                    "lot_id": row["lot_id"],
-                }
-
-            parsed_sets = [parse_set_spec(spec) for spec in set_specs]
-            parsed_grades = [parse_family_assignment(spec, "grade_id") for spec in grade_specs]
-            parsed_lots = [parse_family_assignment(spec, "lot_id") for spec in lot_specs]
-
-            # Ensure any new families introduced via --set appear in deterministic order.
-            for fam, _amt, _unit in parsed_sets:
-                if fam not in by_family:
-                    order.append(fam)
-                    by_family[fam] = {
-                        "family": fam,
-                        "mass_kg": Decimal("0"),
-                        "grade_id": None,
-                        "lot_id": None,
-                    }
-
-            rubber_sets = [item for item in parsed_sets if item[0] in RUBBER_FAMILIES]
-            frac_sets = [item for item in rubber_sets if item[2] == "fraction_of_rubber"]
-            if frac_sets:
-                all_rubber_families = {f for f in order if f in RUBBER_FAMILIES}
-                frac_families = {item[0] for item in frac_sets}
-                if len(frac_sets) != len(rubber_sets) or frac_families != all_rubber_families:
-                    raise RubberlabError(
-                        "MIXED_RUBBER_UNITS",
-                        "All rubber families must use fraction_of_rubber when revising by fraction",
-                    )
-                frac_sum = sum((item[1] for item in frac_sets), Decimal("0"))
-                if abs(frac_sum - Decimal("1")) > FRACTION_TOLERANCE:
-                    raise RubberlabError(
-                        "FRACTIONS_NOT_NORMALIZED",
-                        f"Rubber fractions must sum to 1 within {FRACTION_TOLERANCE}, got {frac_sum}",
-                    )
-                base_rubber_mass = Decimal(latest_rev["rubber_mass_kg"])
-                if base_rubber_mass <= 0:
-                    raise RubberlabError("BASIS_REQUIRED", "Positive rubber mass basis required")
-                for fam, amt, _unit in frac_sets:
-                    by_family[fam]["mass_kg"] = amt * base_rubber_mass
-            else:
-                for fam, amt, unit in rubber_sets:
-                    by_family[fam]["mass_kg"] = to_kg(amt, unit)
-
-            new_rubber_mass = sum(
-                (by_family[f]["mass_kg"] for f in order if f in RUBBER_FAMILIES),
-                Decimal("0"),
-            )
-
-            for fam, amt, unit in parsed_sets:
-                if fam in RUBBER_FAMILIES:
-                    continue
-                if unit == "phr":
-                    if new_rubber_mass <= 0:
-                        raise RubberlabError(
-                            "BASIS_REQUIRED",
-                            "phr requires positive rubber mass",
-                        )
-                    by_family[fam]["mass_kg"] = (amt * new_rubber_mass) / Decimal("100")
-                else:
-                    by_family[fam]["mass_kg"] = to_kg(amt, unit)
-
-            for fam, grade_id in parsed_grades:
-                if fam not in by_family:
-                    raise RubberlabError(
-                        "NOT_FOUND",
-                        f"Ingredient family {fam} not present in formulation {formulation_id}",
-                    )
-                by_family[fam]["grade_id"] = grade_id
-
-            for fam, lot_id in parsed_lots:
-                if fam not in by_family:
-                    raise RubberlabError(
-                        "NOT_FOUND",
-                        f"Ingredient family {fam} not present in formulation {formulation_id}",
-                    )
-                by_family[fam]["lot_id"] = lot_id
-
-            new_ingredients = [
+            previous_ingredients = [
                 ResolvedIngredient(
-                    family=by_family[f]["family"],
-                    mass_kg=by_family[f]["mass_kg"],
-                    grade_id=by_family[f]["grade_id"],
-                    lot_id=by_family[f]["lot_id"],
+                    family=row["family"],
+                    mass_kg=Decimal(row["mass_kg"]),
+                    grade_id=row["grade_id"],
+                    lot_id=row["lot_id"],
                 )
-                for f in order
+                for row in ing_rows
             ]
+
+            new_ingredients = revise_ingredients(
+                previous_ingredients=previous_ingredients,
+                set_specs=set_specs,
+                grade_specs=grade_specs,
+                lot_specs=lot_specs,
+            )
             _validate_ingredient_references(con, new_ingredients)
 
             new_revision = int(latest_rev["revision"]) + 1
@@ -469,8 +485,13 @@ def revise_formulation(
             )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
 
@@ -572,9 +593,14 @@ def _load_revision_record(
 def show_formulation(
     db_path: Path, formulation_id: str, revision: int | None = None
 ) -> dict[str, Any]:
+    _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
         record = _load_revision_record(con, formulation_id, revision)
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
     return {"formulation": record}
@@ -583,9 +609,14 @@ def show_formulation(
 def validate_formulation(
     db_path: Path, formulation_id: str, revision: int | None = None
 ) -> dict[str, Any]:
+    _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
         record = _load_revision_record(con, formulation_id, revision)
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
     validation = record["validation"]
@@ -600,6 +631,7 @@ def validate_formulation(
 
 
 def list_audit_events(db_path: Path) -> dict[str, Any]:
+    _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
         rows = con.execute(
@@ -609,6 +641,10 @@ def list_audit_events(db_path: Path) -> dict[str, Any]:
             ORDER BY event_id ASC
             """
         ).fetchall()
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
     events = [
@@ -628,9 +664,7 @@ _VALID_DOC_TYPES: frozenset[str] = frozenset({"TDS", "SDS", "COA"})
 
 
 def _get_or_create_supplier(con: sqlite3.Connection, supplier_name: str, now_iso: str) -> str:
-    name = supplier_name.strip()
-    if not name:
-        raise RubberlabError("INVALID_ARGUMENTS", "Supplier name must not be empty")
+    name = validate_strict_id(supplier_name, "supplier")
     row = con.execute(
         "SELECT supplier_id FROM supplier WHERE name = ?",
         (name,),
@@ -654,6 +688,8 @@ def add_document(
     revision: str,
     file_path: Path,
 ) -> dict[str, Any]:
+    doc_id = validate_strict_id(doc_id, "doc_id")
+    supplier_name = validate_strict_id(supplier_name, "supplier")
     if doc_type not in _VALID_DOC_TYPES:
         raise RubberlabError(
             "INVALID_ARGUMENTS",
@@ -661,11 +697,12 @@ def add_document(
         )
     if not file_path.is_file():
         raise RubberlabError("FILE_NOT_FOUND", f"Document file not found: {file_path}")
+    _ensure_initialized(db_path)
     sha256 = hashlib.sha256(file_path.read_bytes()).hexdigest()
 
     con = _connect(db_path)
     try:
-        con.execute("BEGIN")
+        con.execute("BEGIN IMMEDIATE")
         try:
             existing = con.execute(
                 "SELECT 1 FROM supplier_document WHERE document_id = ?",
@@ -695,8 +732,13 @@ def add_document(
             )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
 
@@ -711,13 +753,23 @@ def add_grade(
     grade_code: str,
     tds_doc_id: str,
 ) -> dict[str, Any]:
+    grade_id = validate_strict_id(grade_id, "grade_id")
     validated_family = validate_family(family)
+    supplier_name = validate_strict_id(supplier_name, "supplier")
+    grade_code = validate_strict_id(grade_code, "grade_code")
+    tds_doc_id = validate_strict_id(tds_doc_id, "tds_doc")
+    _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
-        con.execute("BEGIN")
+        con.execute("BEGIN IMMEDIATE")
         try:
             doc_row = con.execute(
-                "SELECT 1 FROM supplier_document WHERE document_id = ?",
+                """
+                SELECT d.document_id, d.document_type, d.supplier_id, s.name AS supplier_name
+                FROM supplier_document d
+                JOIN supplier s ON s.supplier_id = d.supplier_id
+                WHERE d.document_id = ?
+                """,
                 (tds_doc_id,),
             ).fetchone()
             if doc_row is None:
@@ -730,8 +782,19 @@ def add_grade(
             if existing is not None:
                 raise RubberlabError("ALREADY_EXISTS", f"Grade already exists: {grade_id}")
 
+            if doc_row["document_type"] != "TDS":
+                raise RubberlabError(
+                    "DOCUMENT_TYPE_MISMATCH",
+                    f"Document {tds_doc_id} has type {doc_row['document_type']}, expected TDS",
+                )
+
+            if doc_row["supplier_name"] != supplier_name:
+                raise RubberlabError(
+                    "SUPPLIER_MISMATCH",
+                    f"Document {tds_doc_id} belongs to supplier {doc_row['supplier_name']!r}, not {supplier_name!r}",
+                )
+
             now_iso = _local_iso_now()
-            supplier_id = _get_or_create_supplier(con, supplier_name, now_iso)
             con.execute(
                 """
                 INSERT INTO material_grade (
@@ -742,7 +805,7 @@ def add_grade(
                 (
                     grade_id,
                     validated_family,
-                    supplier_id,
+                    doc_row["supplier_id"],
                     grade_code,
                     tds_doc_id,
                     now_iso,
@@ -750,8 +813,13 @@ def add_grade(
             )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
 
@@ -768,9 +836,13 @@ def add_lot(
     grade_id: str,
     supplier_lot: str,
 ) -> dict[str, Any]:
+    lot_id = validate_strict_id(lot_id, "lot_id")
+    grade_id = validate_strict_id(grade_id, "grade_id")
+    supplier_lot = validate_strict_id(supplier_lot, "supplier_lot")
+    _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
-        con.execute("BEGIN")
+        con.execute("BEGIN IMMEDIATE")
         try:
             grade_row = con.execute(
                 "SELECT 1 FROM material_grade WHERE grade_id = ?",
@@ -796,8 +868,13 @@ def add_lot(
             )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            if con.in_transaction:
+                con.execute("ROLLBACK")
             raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
 

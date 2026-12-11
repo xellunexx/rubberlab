@@ -6,6 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
 
 from rubberlab import cli
 from rubberlab.domain.errors import RubberlabError
@@ -21,7 +22,10 @@ class TestSqliteStore(unittest.TestCase):
 
     def test_migration_applied_once_only(self):
         first = sqlite_store.init_db(self.db)
-        self.assertEqual(first["applied_migrations"], ["0001_init.sql"])
+        self.assertEqual(
+            first["applied_migrations"],
+            ["0001_init.sql", "0002_history_guards.sql"],
+        )
 
         second = sqlite_store.init_db(self.db)
         self.assertEqual(second["applied_migrations"], [])
@@ -31,7 +35,71 @@ class TestSqliteStore(unittest.TestCase):
             rows = con.execute("SELECT filename FROM schema_migration").fetchall()
         finally:
             con.close()
-        self.assertEqual([r[0] for r in rows], ["0001_init.sql"])
+        self.assertEqual(
+            [r[0] for r in rows],
+            ["0001_init.sql", "0002_history_guards.sql"],
+        )
+
+    def test_turn1_db_upgrade_requires_init_db_and_preserves_data(self):
+        # Simulate a turn-1 database with only 0001_init.sql applied and reference imported.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as mig_tmp:
+            mig_dir = Path(mig_tmp)
+            src_0001 = sqlite_store.default_migrations_dir() / "0001_init.sql"
+            (mig_dir / "0001_init.sql").write_text(
+                src_0001.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            sqlite_store.init_db(self.db, migrations_dir=mig_dir)
+            con = sqlite3.connect(str(self.db))
+            try:
+                con.execute("PRAGMA foreign_keys = ON")
+                con.execute(
+                    "INSERT INTO formulation (formulation_id, schema_version, created_at) "
+                    "VALUES ('RL-EPDM-SBR-001', 'rubberlab.formulation/1.0', '2026-12-11T16:00:00+02:00')"
+                )
+                con.execute(
+                    "INSERT INTO formulation_revision (formulation_id, revision, status, basis_type, "
+                    "rubber_mass_kg, binder_mass_kg, total_mass_kg, binder_loading_phr, reason, created_at) "
+                    "VALUES ('RL-EPDM-SBR-001', 1, 'UNVALIDATED', 'RUBBER_MASS', '100', '10', '110', '10', "
+                    "'reference', '2026-12-11T16:00:00+02:00')"
+                )
+                rev_id = con.execute("SELECT revision_id FROM formulation_revision").fetchone()[0]
+                for pos, (fam, mass) in enumerate(
+                    [("EPDM", "65"), ("SBR", "20"), ("RECYCLED_RUBBER", "15"), ("PU_BINDER", "10")],
+                    start=1,
+                ):
+                    con.execute(
+                        "INSERT INTO formulation_ingredient (revision_id, position, family, grade_id, lot_id, mass_kg) "
+                        "VALUES (?, ?, ?, NULL, NULL, ?)",
+                        (rev_id, pos, fam, mass),
+                    )
+                con.execute(
+                    "INSERT INTO audit_event (event_type, formulation_id, revision, at, reason) "
+                    "VALUES ('IMPORT_REFERENCE', 'RL-EPDM-SBR-001', 1, '2026-12-11T16:00:00+02:00', 'reference')"
+                )
+                con.commit()
+            finally:
+                con.close()
+
+        # Before upgrading with init-db, show must fail with DB_NOT_INITIALIZED.
+        with self.assertRaises(RubberlabError) as ctx:
+            sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)
+        self.assertEqual(ctx.exception.code, "DB_NOT_INITIALIZED")
+
+        # Running init-db applies only 0002_history_guards.sql and preserves revision 1.
+        upgraded = sqlite_store.init_db(self.db)
+        self.assertEqual(upgraded["applied_migrations"], ["0002_history_guards.sql"])
+        rec = sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)["formulation"]
+        self.assertEqual(rec["revision"], 1)
+        self.assertEqual(rec["calculated"]["total_mass_kg"], Decimal("110"))
+        self.assertEqual(
+            {i["family"]: i["mass_kg"] for i in rec["ingredients"]},
+            {
+                "EPDM": Decimal("65"),
+                "SBR": Decimal("20"),
+                "RECYCLED_RUBBER": Decimal("15"),
+                "PU_BINDER": Decimal("10"),
+            },
+        )
 
     def test_failed_revise_leaves_no_partial_rows(self):
         sqlite_store.init_db(self.db)
@@ -118,6 +186,20 @@ class TestSqliteStore(unittest.TestCase):
                 )
         finally:
             con.close()
+
+    def test_unexpected_exception_gives_exit_3_internal_error_json(self):
+        buf = io.StringIO()
+        with mock.patch.object(
+            sqlite_store, "list_audit_events", side_effect=RuntimeError("boom")
+        ):
+            with redirect_stdout(buf):
+                rc = cli.main(["audit", "--db", str(self.db)])
+        self.assertEqual(rc, 3)
+        body = json.loads(buf.getvalue())
+        self.assertIs(body["ok"], False)
+        self.assertEqual(body["error"]["code"], "INTERNAL_ERROR")
+        self.assertIn("RuntimeError", body["error"]["message"])
+        self.assertIn("boom", body["error"]["message"])
 
 
 if __name__ == "__main__":

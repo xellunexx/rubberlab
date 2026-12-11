@@ -1,8 +1,9 @@
 """Pure unit conversion, family validation, and decimal parsing rules."""
 
 import re
-from decimal import Decimal, InvalidOperation
-from typing import Any
+from contextlib import contextmanager
+from decimal import Decimal, Inexact, InvalidOperation, Overflow, Underflow, localcontext
+from typing import Any, Iterator
 
 from rubberlab.domain.errors import RubberlabError
 
@@ -25,6 +26,32 @@ VALID_UNITS: frozenset[str] = frozenset(MASS_UNIT_FACTORS_KG) | frozenset(
 
 FRACTION_TOLERANCE: Decimal = Decimal("1e-9")
 FRACTION_QUANTIZE: Decimal = Decimal("0.000000000001")
+MASS_PRECISION: int = 28
+
+
+@contextmanager
+def exact_mass_context() -> Iterator[Any]:
+    with localcontext() as ctx:
+        ctx.prec = MASS_PRECISION
+        ctx.traps[Inexact] = True
+        ctx.traps[Overflow] = True
+        ctx.traps[Underflow] = True
+        try:
+            yield ctx
+        except (Inexact, Overflow, Underflow) as exc:
+            raise RubberlabError(
+                "PRECISION_EXCEEDED",
+                f"Mass arithmetic exceeds exact {MASS_PRECISION}-digit decimal precision",
+            ) from exc
+
+
+def validate_strict_id(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise RubberlabError(
+            "INVALID_ID",
+            f"{field_name} must be a non-empty string with no leading or trailing whitespace",
+        )
+    return value
 
 _NUMBER_AND_UNIT_RE = re.compile(
     r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z_]*)\s*$"
@@ -81,13 +108,15 @@ def parse_positive_decimal(raw: Any) -> Decimal:
             "INVALID_AMOUNT",
             f"Amount must be a finite number greater than zero: {raw!r}",
         )
-    return value
+    with exact_mass_context() as ctx:
+        return ctx.plus(value)
 
 
 def to_kg(amount: Decimal, unit: str) -> Decimal:
     if unit not in MASS_UNIT_FACTORS_KG:
         raise RubberlabError("UNKNOWN_UNIT", f"Not a direct mass unit: {unit!r}")
-    return amount * MASS_UNIT_FACTORS_KG[unit]
+    with exact_mass_context():
+        return amount * MASS_UNIT_FACTORS_KG[unit]
 
 
 def canonical_decimal_str(value: Decimal) -> str:
@@ -136,8 +165,6 @@ def parse_family_assignment(spec: str, field_name: str) -> tuple[str, str]:
         )
     family_raw, value_raw = spec.split("=", 1)
     family = validate_family(family_raw.strip())
-    value = value_raw.strip()
-    if not value:
-        raise RubberlabError("INVALID_ARGUMENTS", f"Missing {field_name} for {family}")
+    value = validate_strict_id(value_raw, field_name)
     return family, value
 

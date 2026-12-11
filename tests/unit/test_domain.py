@@ -5,6 +5,7 @@ from rubberlab.domain.errors import RubberlabError
 from rubberlab.domain.formulation import (
     calculate_mass_balance,
     resolve_ingredients,
+    revise_ingredients,
     validate_create_payload,
     ResolvedIngredient,
 )
@@ -121,6 +122,89 @@ class TestFormulationDomain(unittest.TestCase):
                 with self.assertRaises(RubberlabError) as ctx:
                     validate_create_payload(payload)
                 self.assertEqual(ctx.exception.code, "FORBIDDEN_FIELD")
+
+    def test_pure_revise_phr_on_new_rubber_mass(self):
+        prev = [
+            ResolvedIngredient("EPDM", Decimal("65"), None, None),
+            ResolvedIngredient("SBR", Decimal("20"), None, None),
+            ResolvedIngredient("RECYCLED_RUBBER", Decimal("15"), None, None),
+            ResolvedIngredient("PU_BINDER", Decimal("10"), None, None),
+        ]
+        updated = revise_ingredients(prev, ["PU_BINDER=10phr", "EPDM=165kg"], [], [])
+        masses = {i.family: i.mass_kg for i in updated}
+        self.assertEqual(
+            masses,
+            {
+                "EPDM": Decimal("165"),
+                "SBR": Decimal("20"),
+                "RECYCLED_RUBBER": Decimal("15"),
+                "PU_BINDER": Decimal("20"),
+            },
+        )
+
+    def test_pure_revise_fraction_tolerance_and_no_changes(self):
+        prev = [
+            ResolvedIngredient("EPDM", Decimal("65"), None, None),
+            ResolvedIngredient("SBR", Decimal("20"), None, None),
+            ResolvedIngredient("RECYCLED_RUBBER", Decimal("15"), None, None),
+            ResolvedIngredient("PU_BINDER", Decimal("10"), None, None),
+        ]
+        # Off by 5e-10 -> accepted
+        ok_updated = revise_ingredients(
+            prev,
+            [
+                "EPDM=0.50fraction_of_rubber",
+                "SBR=0.30fraction_of_rubber",
+                "RECYCLED_RUBBER=0.2000000005fraction_of_rubber",
+            ],
+            [],
+            [],
+        )
+        self.assertEqual(ok_updated[0].mass_kg, Decimal("50"))
+
+        # Off by 2e-9 -> rejected
+        with self.assertRaises(RubberlabError) as ctx:
+            revise_ingredients(
+                prev,
+                [
+                    "EPDM=0.50fraction_of_rubber",
+                    "SBR=0.30fraction_of_rubber",
+                    "RECYCLED_RUBBER=0.200000002fraction_of_rubber",
+                ],
+                [],
+                [],
+            )
+        self.assertEqual(ctx.exception.code, "FRACTIONS_NOT_NORMALIZED")
+
+        # Equal input -> NO_CHANGES
+        with self.assertRaises(RubberlabError) as ctx_eq:
+            revise_ingredients(prev, ["PU_BINDER=10phr"], [], [])
+        self.assertEqual(ctx_eq.exception.code, "NO_CHANGES")
+
+        # Duplicate family in --set, --grade, --lot -> DUPLICATE_FAMILY
+        with self.assertRaises(RubberlabError) as ctx_dup:
+            revise_ingredients(prev, ["PU_BINDER=11kg", "PU_BINDER=12kg"], [], [])
+        self.assertEqual(ctx_dup.exception.code, "DUPLICATE_FAMILY")
+
+    def test_sum_needing_29_digits_raises_precision_exceeded(self):
+        basis = {"type": "RUBBER_MASS"}
+        # 1e27 + 0.1 requires 29 significant digits -> must not round silently
+        ingredients = [
+            {"family": "EPDM", "amount": "1000000000000000000000000000", "unit": "kg"},
+            {"family": "SBR", "amount": "0.1", "unit": "kg"},
+        ]
+        with self.assertRaises(RubberlabError) as ctx:
+            resolve_ingredients(basis, ingredients)
+        self.assertEqual(ctx.exception.code, "PRECISION_EXCEEDED")
+
+    def test_json_space_grade_id_raises_invalid_id(self):
+        basis = {"type": "RUBBER_MASS"}
+        ingredients = [
+            {"family": "EPDM", "amount": "100", "unit": "kg", "grade_id": " "},
+        ]
+        with self.assertRaises(RubberlabError) as ctx:
+            resolve_ingredients(basis, ingredients)
+        self.assertEqual(ctx.exception.code, "INVALID_ID")
 
 
 if __name__ == "__main__":

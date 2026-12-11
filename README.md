@@ -1,31 +1,50 @@
 # RUBBERLAB — Digital Formulation Core (P0)
 
-Local formulation core for rubber-flooring formulations (Python 3.12 standard library + SQLite).
-Stores formulations as immutable, audited revisions with exact `Decimal` mass balance and unit-safe input.
+Local formulation core for rubber-flooring formulations (Python 3.12 stdlib + SQLite).
+Stores immutable, audited revisions with exact 28-digit `Decimal` mass balance and unit-safe input.
 
 ## Commands
 
 Run with `C:\Python312\python.exe -m rubberlab <command> --db <file> [...]`.
-Every command writes one UTF-8 JSON object to stdout (`exit 0` with `"ok": true`; `exit 2` with `"ok": false` and `"error": {"code", "message"}`).
+Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `exit 2` on rejected input/DB state; `exit 3` on `INTERNAL_ERROR`).
 
-- `init-db --db <file>` — apply SQL migrations once inside transactions (idempotent).
-- `import-reference --db <file>` — import `RL-EPDM-SBR-001` rev 1 (spec 0.2: 65 kg EPDM, 20 kg SBR, 15 kg recycled rubber, 10 kg PU binder; all grades/lots `null`).
-- `create --db <file> --file <json>` — create rev 1 from a JSON payload (`RUBBER_MASS` basis; units: `kg`, `g`, `t`, `lb`, `phr`, `fraction_of_rubber`).
-- `show --db <file> --formulation <id> [--revision <n>]` — show latest or specific revision with recalculated mass balance and gates.
-- `validate --db <file> --formulation <id> [--revision <n>]` — evaluate validation gates, `production_readiness`, and `blocking` list.
+- `init-db --db <file>` — apply SQL migrations transactionally (idempotent).
+- `import-reference --db <file>` — import `RL-EPDM-SBR-001` rev 1 (spec 0.2: 65 kg EPDM, 20 kg SBR, 15 kg recycled rubber, 10 kg PU binder; grades/lots `null`).
+- `create --db <file> --file <json>` — create rev 1 from UTF-8 JSON (with or without BOM; `RUBBER_MASS` basis; units: `kg`, `g`, `t`, `lb`, `phr`, `fraction_of_rubber`).
+- `show --db <file> --formulation <id> [--revision <n>]` — show latest or specified revision with recalculated mass balance and gates.
+- `validate --db <file> --formulation <id> [--revision <n>]` — evaluate gates, `production_readiness`, and `blocking`.
 - `revise --db <file> --formulation <id> [--set FAMILY=<num><unit>]... [--grade FAMILY=<id>]... [--lot FAMILY=<id>]... --reason <text>` — append a new revision and one audit event.
-- `audit --db <file>` — list all append-only audit events with local ISO 8601 timestamps.
-- `add-document --db <file> --doc-id <id> --type TDS|SDS|COA --supplier <name> --title <t> --revision <r> --file <path>` — register a document with its SHA-256 hash.
-- `add-grade --db <file> --grade-id <id> --family <fam> --supplier <name> --grade-code <code> --tds-doc <doc_id>` — register a grade (`QUARANTINED`, `UNKNOWN`).
-- `add-lot --db <file> --lot-id <id> --grade-id <id> --supplier-lot <lot>` — register a material lot linked to a grade.
+- `audit --db <file>` — list append-only audit events with local ISO 8601 timestamps.
+- `add-document --db <file> --doc-id <id> --type TDS|SDS|COA --supplier <name> --title <t> --revision <r> --file <path>` — register a document with SHA-256.
+- `add-grade --db <file> --grade-id <id> --family <fam> --supplier <name> --grade-code <code> --tds-doc <doc_id>` — register a grade (`QUARANTINED`, `UNKNOWN`) against a same-supplier TDS.
+- `add-lot --db <file> --lot-id <id> --grade-id <id> --supplier-lot <lot>` — register a lot linked to a grade.
+
+## Hardening Error Codes
+
+- `DB_NOT_INITIALIZED` — database file is missing, empty, or missing a migration (never creates or modifies the file).
+- `DB_ERROR` — database path cannot be opened, is not a SQLite file, or timed out on lock.
+- `INTERNAL_ERROR` — unexpected internal error (exit 3, JSON error object, no traceback on stderr).
+- `INVALID_JSON` — unreadable, non-UTF-8, malformed, or non-object JSON input file.
+- `INVALID_ID` — required or provided identifier is missing, empty, whitespace-only, or padded with whitespace.
+- `INVALID_ARGUMENTS` — missing required CLI flag or invalid flag syntax/value.
+- `DUPLICATE_FAMILY` — same family repeated in `create` ingredients or within `--set`, `--grade`, or `--lot`.
+- `NO_CHANGES` — `revise` given no changes or producing ingredients equal to the latest revision.
+- `BASIS_MISMATCH` — declared `basis.rubber_mass_kg` disagrees with the exact sum of mass-unit rubber rows.
+- `NO_RUBBER` — formulation has no rubber-family row under a `RUBBER_MASS` basis.
+- `PRECISION_EXCEEDED` — a stored mass or mass sum cannot be represented exactly in 28 significant digits.
+- `DOCUMENT_TYPE_MISMATCH` — document referenced by `add-grade --tds-doc` is not of type `TDS`.
+- `SUPPLIER_MISMATCH` — `--tds-doc` belongs to a different supplier than `add-grade --supplier`.
 
 ## What Is BLOCKED and Why
 
 Every formulation reports `status: "UNVALIDATED"` and `production_readiness: "BLOCKED"`.
-Even when `mass_balance` is `PASS` and `material_identity` + `lot_traceability` are `COMPLETE`, three gates remain fail-closed:
+Even with `mass_balance: PASS`, `material_identity: COMPLETE`, and `lot_traceability: COMPLETE`, three gates stay fail-closed until Phase 0 engineering data exist:
 
-- `compatibility`: `NOT_ESTABLISHED` — no real supplier grades, binder chemistry (NCO%, viscosity, cure kinetics), or compatibility test evidence exist yet.
-- `process_window`: `UNKNOWN` — no real mixer, press, temperature, pressure, moisture, or curing equipment parameters exist yet.
-- `performance`: `NOT_VALIDATED` — no laboratory test results or validated material/mechanical models exist yet.
+- `compatibility: NOT_ESTABLISHED` — no real supplier grades, binder chemistry, or compatibility evidence.
+- `process_window: UNKNOWN` — no real mixer, press, temperature, pressure, moisture, or curing parameters.
+- `performance: NOT_VALIDATED` — no laboratory test results or validated mechanical models.
 
-All real grade, supplier, lot, binder chemistry, equipment, and process values remain `null` / `UNKNOWN` until provided by Phase 0 engineering data.
+## Known Limits
+
+- SQLite triggers enforce append-only history against normal SQL (`UPDATE`, `DELETE`, `INSERT OR REPLACE`, `REPLACE INTO`, and post-seal inserts), but SQLite cannot prevent a user with direct file access from running `DROP TRIGGER` or `PRAGMA writable_schema`; cryptographic hash-chain tamper evidence is a later slice.
+- One ingredient row per material family per formulation revision; multiple distinct grades of the same family in one batch is a later slice.

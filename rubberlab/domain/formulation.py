@@ -9,9 +9,13 @@ from rubberlab.domain.units import (
     FRACTION_QUANTIZE,
     FRACTION_TOLERANCE,
     RUBBER_FAMILIES,
+    exact_mass_context,
+    parse_family_assignment,
     parse_positive_decimal,
+    parse_set_spec,
     to_kg,
     validate_family,
+    validate_strict_id,
     validate_unit,
     validate_unit_for_family,
 )
@@ -44,7 +48,7 @@ class CalculatedBalance:
 
 def validate_create_payload(payload: Any) -> tuple[str, Mapping[str, Any], list[Mapping[str, Any]]]:
     if not isinstance(payload, dict):
-        raise RubberlabError("FORBIDDEN_FIELD", "Formulation payload must be a JSON object")
+        raise RubberlabError("INVALID_JSON", "Formulation payload must be a JSON object")
 
     unknown_top = set(payload) - ALLOWED_TOP_KEYS
     if unknown_top:
@@ -53,9 +57,7 @@ def validate_create_payload(payload: Any) -> tuple[str, Mapping[str, Any], list[
             f"Unsupported or forbidden top-level fields: {sorted(unknown_top)}",
         )
 
-    formulation_id = payload.get("formulation_id")
-    if not isinstance(formulation_id, str) or not formulation_id.strip():
-        raise RubberlabError("FORBIDDEN_FIELD", "formulation_id must be a non-empty string")
+    formulation_id = validate_strict_id(payload.get("formulation_id"), "formulation_id")
 
     basis = payload.get("basis")
     if basis is None:
@@ -75,15 +77,13 @@ def validate_create_payload(payload: Any) -> tuple[str, Mapping[str, Any], list[
     if not isinstance(ingredients, list) or len(ingredients) == 0:
         raise RubberlabError("NO_INGREDIENTS", "At least one ingredient is required")
 
-    return formulation_id.strip(), basis, ingredients
+    return formulation_id, basis, ingredients
 
 
 def _validate_optional_id(value: Any, field_name: str) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str) or not value.strip():
-        raise RubberlabError("FORBIDDEN_FIELD", f"{field_name} must be a non-empty string or null")
-    return value.strip()
+    return validate_strict_id(value, field_name)
 
 
 def resolve_ingredients(
@@ -121,7 +121,7 @@ def resolve_ingredients(
             )
         family = validate_family(raw.get("family"))
         if family in seen_families:
-            raise RubberlabError("FORBIDDEN_FIELD", f"Duplicate ingredient family: {family}")
+            raise RubberlabError("DUPLICATE_FAMILY", f"Duplicate ingredient family: {family}")
         seen_families.add(family)
 
         unit = validate_unit(raw.get("unit"))
@@ -132,6 +132,11 @@ def resolve_ingredients(
         parsed_rows.append((family, amount, unit, grade_id, lot_id))
 
     rubber_rows = [row for row in parsed_rows if row[0] in RUBBER_FAMILIES]
+    if not rubber_rows:
+        raise RubberlabError(
+            "NO_RUBBER",
+            "At least one rubber-family ingredient is required under RUBBER_MASS basis",
+        )
     rubber_uses_fraction = [row[2] == "fraction_of_rubber" for row in rubber_rows]
 
     if any(rubber_uses_fraction) and not all(rubber_uses_fraction):
@@ -141,25 +146,34 @@ def resolve_ingredients(
         )
 
     rubber_masses: dict[str, Decimal] = {}
-    if rubber_rows and all(rubber_uses_fraction):
+    if all(rubber_uses_fraction):
         if declared_rubber_mass is None:
             raise RubberlabError(
                 "BASIS_REQUIRED",
                 "basis.rubber_mass_kg is required when using fraction_of_rubber",
             )
-        fraction_sum = sum((row[1] for row in rubber_rows), Decimal("0"))
-        if abs(fraction_sum - Decimal("1")) > FRACTION_TOLERANCE:
+        with exact_mass_context():
+            fraction_sum = sum((row[1] for row in rubber_rows), Decimal("0"))
+            diff = abs(fraction_sum - Decimal("1"))
+        if diff > FRACTION_TOLERANCE:
             raise RubberlabError(
                 "FRACTIONS_NOT_NORMALIZED",
                 f"Rubber fractions must sum to 1 within {FRACTION_TOLERANCE}, got {fraction_sum}",
             )
-        for family, amount, _unit, _gid, _lid in rubber_rows:
-            rubber_masses[family] = amount * declared_rubber_mass
+        with exact_mass_context():
+            for family, amount, _unit, _gid, _lid in rubber_rows:
+                rubber_masses[family] = amount * declared_rubber_mass
+            rubber_mass_kg = sum(rubber_masses.values(), Decimal("0"))
     else:
         for family, amount, unit, _gid, _lid in rubber_rows:
             rubber_masses[family] = to_kg(amount, unit)
-
-    rubber_mass_kg = sum(rubber_masses.values(), Decimal("0"))
+        with exact_mass_context():
+            rubber_mass_kg = sum(rubber_masses.values(), Decimal("0"))
+        if declared_rubber_mass is not None and rubber_mass_kg != declared_rubber_mass:
+            raise RubberlabError(
+                "BASIS_MISMATCH",
+                f"Declared basis.rubber_mass_kg ({declared_rubber_mass}) does not match rubber sum ({rubber_mass_kg})",
+            )
 
     resolved: list[ResolvedIngredient] = []
     for family, amount, unit, grade_id, lot_id in parsed_rows:
@@ -171,7 +185,8 @@ def resolve_ingredients(
                     "BASIS_REQUIRED",
                     "phr requires a positive rubber mass from rubber-family ingredients",
                 )
-            mass_kg = (amount * rubber_mass_kg) / Decimal("100")
+            with exact_mass_context():
+                mass_kg = (amount * rubber_mass_kg) / Decimal("100")
         else:
             mass_kg = to_kg(amount, unit)
         resolved.append(
@@ -183,19 +198,129 @@ def resolve_ingredients(
             )
         )
 
+    # Verify stored sums fit exactly within 28-digit precision.
+    with exact_mass_context():
+        _total_check = sum((ing.mass_kg for ing in resolved), Decimal("0"))
+        _binder_check = sum(
+            (ing.mass_kg for ing in resolved if ing.family == "PU_BINDER"),
+            Decimal("0"),
+        )
+
+    return resolved
+
+
+def revise_ingredients(
+    previous_ingredients: Sequence[ResolvedIngredient],
+    set_specs: Sequence[str],
+    grade_specs: Sequence[str],
+    lot_specs: Sequence[str],
+) -> list[ResolvedIngredient]:
+    parsed_sets: list[tuple[str, Decimal, str]] = []
+    seen_sets: set[str] = set()
+    for spec in set_specs:
+        fam, amt, unit = parse_set_spec(spec)
+        if fam in seen_sets:
+            raise RubberlabError("DUPLICATE_FAMILY", f"Duplicate --set family: {fam}")
+        seen_sets.add(fam)
+        parsed_sets.append((fam, amt, unit))
+
+    parsed_grades: list[tuple[str, str]] = []
+    seen_grades: set[str] = set()
+    for spec in grade_specs:
+        fam, gid = parse_family_assignment(spec, "grade_id")
+        if fam in seen_grades:
+            raise RubberlabError("DUPLICATE_FAMILY", f"Duplicate --grade family: {fam}")
+        seen_grades.add(fam)
+        parsed_grades.append((fam, gid))
+
+    parsed_lots: list[tuple[str, str]] = []
+    seen_lots: set[str] = set()
+    for spec in lot_specs:
+        fam, lid = parse_family_assignment(spec, "lot_id")
+        if fam in seen_lots:
+            raise RubberlabError("DUPLICATE_FAMILY", f"Duplicate --lot family: {fam}")
+        seen_lots.add(fam)
+        parsed_lots.append((fam, lid))
+
+    if not parsed_sets and not parsed_grades and not parsed_lots:
+        raise RubberlabError("NO_CHANGES", "No changes specified for revision")
+
+    order: list[str] = []
+    raw_by_family: dict[str, dict[str, Any]] = {}
+    for ing in previous_ingredients:
+        order.append(ing.family)
+        raw_by_family[ing.family] = {
+            "family": ing.family,
+            "amount": ing.mass_kg,
+            "unit": "kg",
+            "grade_id": ing.grade_id,
+            "lot_id": ing.lot_id,
+        }
+
+    for fam, amt, unit in parsed_sets:
+        if fam not in raw_by_family:
+            order.append(fam)
+            raw_by_family[fam] = {
+                "family": fam,
+                "amount": amt,
+                "unit": unit,
+                "grade_id": None,
+                "lot_id": None,
+            }
+        else:
+            raw_by_family[fam]["amount"] = amt
+            raw_by_family[fam]["unit"] = unit
+
+    for fam, gid in parsed_grades:
+        if fam not in raw_by_family:
+            raise RubberlabError(
+                "NOT_FOUND",
+                f"Ingredient family {fam} not present in formulation",
+            )
+        raw_by_family[fam]["grade_id"] = gid
+
+    for fam, lid in parsed_lots:
+        if fam not in raw_by_family:
+            raise RubberlabError(
+                "NOT_FOUND",
+                f"Ingredient family {fam} not present in formulation",
+            )
+        raw_by_family[fam]["lot_id"] = lid
+
+    raw_list = [raw_by_family[f] for f in order]
+    any_rubber_fraction = any(
+        entry["family"] in RUBBER_FAMILIES and entry["unit"] == "fraction_of_rubber"
+        for entry in raw_list
+    )
+    if any_rubber_fraction:
+        prev_rubber_mass = calculate_mass_balance(previous_ingredients).rubber_mass_kg
+        basis: dict[str, Any] = {
+            "type": "RUBBER_MASS",
+            "rubber_mass_kg": prev_rubber_mass,
+        }
+    else:
+        basis = {"type": "RUBBER_MASS"}
+
+    resolved = resolve_ingredients(basis, raw_list)
+    if resolved == list(previous_ingredients):
+        raise RubberlabError(
+            "NO_CHANGES",
+            "Revision produces no changes from the latest revision",
+        )
     return resolved
 
 
 def calculate_mass_balance(ingredients: Sequence[ResolvedIngredient]) -> CalculatedBalance:
-    rubber_mass_kg = sum(
-        (ing.mass_kg for ing in ingredients if ing.family in RUBBER_FAMILIES),
-        Decimal("0"),
-    )
-    binder_mass_kg = sum(
-        (ing.mass_kg for ing in ingredients if ing.family == "PU_BINDER"),
-        Decimal("0"),
-    )
-    total_mass_kg = sum((ing.mass_kg for ing in ingredients), Decimal("0"))
+    with exact_mass_context():
+        rubber_mass_kg = sum(
+            (ing.mass_kg for ing in ingredients if ing.family in RUBBER_FAMILIES),
+            Decimal("0"),
+        )
+        binder_mass_kg = sum(
+            (ing.mass_kg for ing in ingredients if ing.family == "PU_BINDER"),
+            Decimal("0"),
+        )
+        total_mass_kg = sum((ing.mass_kg for ing in ingredients), Decimal("0"))
 
     has_binder = any(ing.family == "PU_BINDER" for ing in ingredients)
     binder_phr: Decimal | None = None

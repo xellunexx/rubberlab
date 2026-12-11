@@ -50,8 +50,14 @@ def _render_json(value: Any) -> str:
 
 
 def _emit(payload: dict[str, Any]) -> None:
-    sys.stdout.write(_render_json(payload) + "\n")
-    sys.stdout.flush()
+    text = _render_json(payload) + "\n"
+    raw_buf = getattr(sys.stdout, "buffer", None)
+    if raw_buf is not None:
+        raw_buf.write(text.encode("utf-8"))
+        raw_buf.flush()
+    else:
+        sys.stdout.write(text)
+        sys.stdout.flush()
 
 
 def _parse_int_flag(raw: str | None, name: str) -> int | None:
@@ -133,13 +139,17 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         return sqlite_store.import_reference(db_path)
     if cmd == "create":
         file_path = Path(args.file)
-        if not file_path.is_file():
+        if not file_path.exists():
             raise RubberlabError("FILE_NOT_FOUND", f"Input file not found: {file_path}")
+        if not file_path.is_file():
+            raise RubberlabError("INVALID_JSON", f"Input path is not a file: {file_path}")
         try:
-            raw_text = file_path.read_text(encoding="utf-8")
+            raw_text = file_path.read_text(encoding="utf-8-sig")
             payload = json.loads(raw_text, parse_float=Decimal, parse_int=Decimal)
-        except (OSError, json.JSONDecodeError) as exc:
-            raise RubberlabError("FORBIDDEN_FIELD", f"Invalid JSON payload: {exc}") from exc
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RubberlabError("INVALID_JSON", f"Invalid JSON input: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise RubberlabError("INVALID_JSON", "Formulation payload must be a JSON object")
         return sqlite_store.create_formulation(db_path, payload)
     if cmd == "show":
         rev = _parse_int_flag(args.revision, "--revision")
@@ -198,3 +208,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except RubberlabError as exc:
         _emit({"ok": False, "error": {"code": exc.code, "message": exc.message}})
         return 2
+    except Exception as exc:
+        _emit(
+            {
+                "ok": False,
+                "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+            }
+        )
+        return 3
