@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -24,7 +25,12 @@ class TestSqliteStore(unittest.TestCase):
         first = sqlite_store.init_db(self.db)
         self.assertEqual(
             first["applied_migrations"],
-            ["0001_init.sql", "0002_history_guards.sql", "0003_integrity_guards.sql"],
+            [
+                "0001_init.sql",
+                "0002_history_guards.sql",
+                "0003_integrity_guards.sql",
+                "0004_registry_guards.sql",
+            ],
         )
 
         second = sqlite_store.init_db(self.db)
@@ -37,7 +43,12 @@ class TestSqliteStore(unittest.TestCase):
             con.close()
         self.assertEqual(
             [r[0] for r in rows],
-            ["0001_init.sql", "0002_history_guards.sql", "0003_integrity_guards.sql"],
+            [
+                "0001_init.sql",
+                "0002_history_guards.sql",
+                "0003_integrity_guards.sql",
+                "0004_registry_guards.sql",
+            ],
         )
 
     def test_turn1_db_upgrade_requires_init_db_and_preserves_data(self):
@@ -89,7 +100,11 @@ class TestSqliteStore(unittest.TestCase):
         upgraded = sqlite_store.init_db(self.db)
         self.assertEqual(
             upgraded["applied_migrations"],
-            ["0002_history_guards.sql", "0003_integrity_guards.sql"],
+            [
+                "0002_history_guards.sql",
+                "0003_integrity_guards.sql",
+                "0004_registry_guards.sql",
+            ],
         )
         rec = sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)["formulation"]
         self.assertEqual(rec["revision"], 1)
@@ -284,6 +299,78 @@ class TestSqliteStore(unittest.TestCase):
         body = json.loads(buf.getvalue())
         self.assertIs(body["ok"], False)
         self.assertEqual(body["error"]["code"], "INVALID_AMOUNT")
+
+    def test_registry_tables_refuse_update_and_delete(self):
+        sqlite_store.init_db(self.db)
+        doc_file = Path(self._tmp.name) / "tds.pdf"
+        doc_file.write_bytes(b"test tds")
+        sqlite_store.add_document(self.db, "D1", "TDS", "SupA", "Sheet 1", "A", doc_file)
+        sqlite_store.add_grade(self.db, "G1", "EPDM", "SupA", "X1", "D1")
+        sqlite_store.add_lot(self.db, "L1", "G1", "LOT-1")
+
+        attacks = [
+            "UPDATE supplier SET name = 'Other'",
+            "DELETE FROM supplier",
+            "UPDATE supplier_document SET title = 'Changed'",
+            "DELETE FROM supplier_document",
+            "UPDATE material_grade SET family = 'SBR'",
+            "DELETE FROM material_grade",
+            "UPDATE material_lot SET supplier_lot = 'LOT-2'",
+            "DELETE FROM material_lot",
+        ]
+        con = sqlite3.connect(str(self.db))
+        try:
+            for sql in attacks:
+                with self.subTest(sql=sql):
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        con.execute(sql)
+                    con.rollback()
+        finally:
+            con.close()
+
+    def test_duplicate_grade_and_duplicate_lot_rejected(self):
+        sqlite_store.init_db(self.db)
+        doc_file = Path(self._tmp.name) / "tds.pdf"
+        doc_file.write_bytes(b"test tds")
+        sqlite_store.add_document(self.db, "D1", "TDS", "SupA", "Sheet 1", "A", doc_file)
+        sqlite_store.add_grade(self.db, "G1", "EPDM", "SupA", "X1", "D1")
+        sqlite_store.add_lot(self.db, "L1", "G1", "LOT-1")
+
+        with self.assertRaises(RubberlabError) as ctx_g:
+            sqlite_store.add_grade(self.db, "G2", "SBR", "SupA", "X1", "D1")
+        self.assertEqual(ctx_g.exception.code, "DUPLICATE_GRADE")
+
+        with self.assertRaises(RubberlabError) as ctx_l:
+            sqlite_store.add_lot(self.db, "L2", "G1", "LOT-1")
+        self.assertEqual(ctx_l.exception.code, "DUPLICATE_LOT")
+
+    def test_document_blank_title_rejected_and_relative_path_stored_absolute(self):
+        sqlite_store.init_db(self.db)
+        doc_file = Path(self._tmp.name) / "rel.pdf"
+        doc_file.write_bytes(b"relative doc")
+
+        with self.assertRaises(RubberlabError) as ctx:
+            sqlite_store.add_document(self.db, "D-BAD", "TDS", "SupA", "   ", "A", doc_file)
+        self.assertEqual(ctx.exception.code, "INVALID_ID")
+
+        old_cwd = Path.cwd()
+        try:
+            os.chdir(self._tmp.name)
+            sqlite_store.add_document(
+                self.db, "D-REL", "TDS", "SupA", "Valid Title", "Rev 1", Path("rel.pdf")
+            )
+        finally:
+            os.chdir(old_cwd)
+
+        con = sqlite3.connect(str(self.db))
+        try:
+            stored = con.execute(
+                "SELECT file_path FROM supplier_document WHERE document_id = 'D-REL'"
+            ).fetchone()[0]
+        finally:
+            con.close()
+        self.assertTrue(os.path.isabs(stored), f"Expected absolute path, got {stored!r}")
+        self.assertTrue(os.path.samefile(stored, doc_file))
 
 
 if __name__ == "__main__":

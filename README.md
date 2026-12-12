@@ -15,7 +15,7 @@ Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `
 - `validate --db <file> --formulation <id> [--revision <n>]` — evaluate gates, `production_readiness`, and `blocking`.
 - `revise --db <file> --formulation <id> [--set FAMILY=<num><unit>]... [--grade FAMILY=<id>]... [--lot FAMILY=<id>]... --reason <text>` — append a new revision and one audit event.
 - `audit --db <file>` — list append-only audit events with local ISO 8601 timestamps.
-- `add-document --db <file> --doc-id <id> --type TDS|SDS|COA --supplier <name> --title <t> --revision <r> --file <path>` — register a document with SHA-256.
+- `add-document --db <file> --doc-id <id> --type TDS|SDS|COA --supplier <name> --title <t> --revision <r> --file <path>` — register a document with SHA-256 and its resolved absolute path.
 - `add-grade --db <file> --grade-id <id> --family <fam> --supplier <name> --grade-code <code> --tds-doc <doc_id>` — register a grade (`QUARANTINED`, `UNKNOWN`) against a same-supplier TDS.
 - `add-lot --db <file> --lot-id <id> --grade-id <id> --supplier-lot <lot>` — register a lot linked to a grade.
 
@@ -26,7 +26,7 @@ Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `
 - `INTERNAL_ERROR` — unexpected internal error (exit 3, JSON error object, no traceback on stderr).
 - `INVALID_JSON` — unreadable, non-UTF-8, malformed, too deeply nested, or non-object JSON input file.
 - `DUPLICATE_KEY` — any JSON object at any depth in `create --file` repeats a key.
-- `INVALID_ID` — required or provided identifier is missing, empty, whitespace-only, or padded with whitespace.
+- `INVALID_ID` — required or provided identifier (or document `--title` / `--revision`) is missing, empty, whitespace-only, or padded with whitespace.
 - `INVALID_ARGUMENTS` — missing required CLI flag or invalid flag syntax/value.
 - `DUPLICATE_FAMILY` — same family repeated in `create` ingredients or within `--set`, `--grade`, or `--lot`.
 - `NO_CHANGES` — `revise` given no changes or producing ingredients equal to the latest revision.
@@ -37,6 +37,8 @@ Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `
 - `HISTORY_INCONSISTENT` — a formulation's revisions are not contiguous `1..N` or do not each have exactly one audit event.
 - `DOCUMENT_TYPE_MISMATCH` — document referenced by `add-grade --tds-doc` is not of type `TDS`.
 - `SUPPLIER_MISMATCH` — `--tds-doc` belongs to a different supplier than `add-grade --supplier`.
+- `DUPLICATE_GRADE` — another grade already exists for the same supplier and `grade_code`.
+- `DUPLICATE_LOT` — another lot already exists for the same `grade_id` and `supplier_lot`.
 
 ## What Is BLOCKED and Why
 
@@ -51,4 +53,5 @@ Even with `mass_balance: PASS`, `material_identity: COMPLETE`, and `lot_traceabi
 
 - SQLite cannot prevent a user with direct file access from running `DROP TRIGGER` or `PRAGMA writable_schema`, and a user with SQL access who inserts a complete revision the way the tool does (revision row, ingredient rows, and audit event) cannot be told apart from the tool without a hash chain; cryptographic hash-chain tamper evidence is a later slice.
 - A formulation header row inserted by raw SQL with no revision cannot be told apart by a trigger from the first half of an honest `create`; the tool answers `HISTORY_INCONSISTENT` for that id.
+- Rows an older tool left behind (duplicate grades or lots, untitled documents) are kept as they are by the upgrade.
 - One ingredient row per material family per formulation revision; multiple distinct grades of the same family in one batch is a later slice.

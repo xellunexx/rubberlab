@@ -719,6 +719,8 @@ def add_document(
 ) -> dict[str, Any]:
     doc_id = validate_strict_id(doc_id, "doc_id")
     supplier_name = validate_strict_id(supplier_name, "supplier")
+    title = validate_strict_id(title, "title")
+    revision = validate_strict_id(revision, "revision")
     if doc_type not in _VALID_DOC_TYPES:
         raise RubberlabError(
             "INVALID_ARGUMENTS",
@@ -726,8 +728,9 @@ def add_document(
         )
     if not file_path.is_file():
         raise RubberlabError("FILE_NOT_FOUND", f"Document file not found: {file_path}")
+    resolved_path = file_path.resolve()
     _ensure_initialized(db_path)
-    sha256 = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    sha256 = hashlib.sha256(resolved_path.read_bytes()).hexdigest()
 
     con = _connect(db_path)
     try:
@@ -754,7 +757,7 @@ def add_document(
                     supplier_id,
                     title,
                     revision,
-                    str(file_path),
+                    str(resolved_path),
                     sha256,
                     now_iso,
                 ),
@@ -823,6 +826,16 @@ def add_grade(
                     f"Document {tds_doc_id} belongs to supplier {doc_row['supplier_name']!r}, not {supplier_name!r}",
                 )
 
+            dup_grade = con.execute(
+                "SELECT 1 FROM material_grade WHERE supplier_id = ? AND grade_code = ?",
+                (doc_row["supplier_id"], grade_code),
+            ).fetchone()
+            if dup_grade is not None:
+                raise RubberlabError(
+                    "DUPLICATE_GRADE",
+                    f"Grade already registered for supplier {supplier_name!r} and code {grade_code!r}",
+                )
+
             now_iso = _local_iso_now()
             con.execute(
                 """
@@ -886,6 +899,16 @@ def add_lot(
             ).fetchone()
             if existing is not None:
                 raise RubberlabError("ALREADY_EXISTS", f"Lot already exists: {lot_id}")
+
+            dup_lot = con.execute(
+                "SELECT 1 FROM material_lot WHERE grade_id = ? AND supplier_lot = ?",
+                (grade_id, supplier_lot),
+            ).fetchone()
+            if dup_lot is not None:
+                raise RubberlabError(
+                    "DUPLICATE_LOT",
+                    f"Lot {supplier_lot!r} already registered for grade {grade_id!r}",
+                )
 
             now_iso = _local_iso_now()
             con.execute(
