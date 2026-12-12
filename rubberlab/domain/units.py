@@ -2,8 +2,17 @@
 
 import re
 from contextlib import contextmanager
-from decimal import Decimal, Inexact, InvalidOperation, Overflow, Underflow, localcontext
-from typing import Any, Iterator
+from decimal import (
+    Decimal,
+    Inexact,
+    InvalidOperation,
+    MAX_EMAX,
+    MIN_EMIN,
+    Overflow,
+    Underflow,
+    localcontext,
+)
+from typing import Any, Iterator, Sequence
 
 from rubberlab.domain.errors import RubberlabError
 
@@ -43,6 +52,70 @@ def exact_mass_context() -> Iterator[Any]:
                 "PRECISION_EXCEEDED",
                 f"Mass arithmetic exceeds exact {MASS_PRECISION}-digit decimal precision",
             ) from exc
+
+
+def validate_mass_range(value: Decimal) -> None:
+    if value < Decimal(1).scaleb(-MASS_PRECISION):
+        raise RubberlabError(
+            "AMOUNT_OUT_OF_RANGE",
+            f"Mass {value} kg is below the minimum supported exact mass",
+        )
+    if value >= Decimal(1).scaleb(MASS_PRECISION):
+        raise RubberlabError(
+            "AMOUNT_OUT_OF_RANGE",
+            f"Mass {value} kg reaches or exceeds the maximum supported exact mass",
+        )
+
+
+def require_exact_mass(value: Decimal) -> Decimal:
+    validate_mass_range(value)
+    with exact_mass_context() as ctx:
+        return ctx.plus(value)
+
+
+def exact_mass_product(a: Decimal, b: Decimal) -> Decimal:
+    wide_prec = max(
+        MASS_PRECISION * 2,
+        len(a.as_tuple().digits) + len(b.as_tuple().digits) + 2,
+    )
+    with localcontext() as ctx:
+        ctx.prec = wide_prec
+        ctx.Emax = MAX_EMAX
+        ctx.Emin = MIN_EMIN
+        wide_val = a * b
+    validate_mass_range(wide_val)
+    with exact_mass_context():
+        return a * b
+
+
+def exact_phr_mass(phr: Decimal, rubber_mass_kg: Decimal) -> Decimal:
+    wide_prec = max(
+        MASS_PRECISION * 2,
+        len(phr.as_tuple().digits) + len(rubber_mass_kg.as_tuple().digits) + 4,
+    )
+    with localcontext() as ctx:
+        ctx.prec = wide_prec
+        ctx.Emax = MAX_EMAX
+        ctx.Emin = MIN_EMIN
+        wide_val = (phr * rubber_mass_kg) / Decimal("100")
+    validate_mass_range(wide_val)
+    with exact_mass_context():
+        return (phr * rubber_mass_kg) / Decimal("100")
+
+
+def exact_mass_sum(values: Sequence[Decimal]) -> Decimal:
+    if not values:
+        return Decimal("0")
+    max_digits = max(len(v.as_tuple().digits) for v in values)
+    wide_prec = max(MASS_PRECISION * 4, max_digits + MASS_PRECISION * 2)
+    with localcontext() as ctx:
+        ctx.prec = wide_prec
+        ctx.Emax = MAX_EMAX
+        ctx.Emin = MIN_EMIN
+        wide_sum = sum(values, Decimal("0"))
+    validate_mass_range(wide_sum)
+    with exact_mass_context():
+        return sum(values, Decimal("0"))
 
 
 def validate_strict_id(value: Any, field_name: str) -> str:
@@ -108,15 +181,13 @@ def parse_positive_decimal(raw: Any) -> Decimal:
             "INVALID_AMOUNT",
             f"Amount must be a finite number greater than zero: {raw!r}",
         )
-    with exact_mass_context() as ctx:
-        return ctx.plus(value)
+    return value
 
 
 def to_kg(amount: Decimal, unit: str) -> Decimal:
     if unit not in MASS_UNIT_FACTORS_KG:
         raise RubberlabError("UNKNOWN_UNIT", f"Not a direct mass unit: {unit!r}")
-    with exact_mass_context():
-        return amount * MASS_UNIT_FACTORS_KG[unit]
+    return exact_mass_product(amount, MASS_UNIT_FACTORS_KG[unit])
 
 
 def canonical_decimal_str(value: Decimal) -> str:

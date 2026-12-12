@@ -10,7 +10,11 @@ from rubberlab.domain.formulation import (
     ResolvedIngredient,
 )
 from rubberlab.domain.units import parse_positive_decimal, to_kg, validate_unit_for_family
-from rubberlab.domain.validation import evaluate_readiness, evaluate_validation
+from rubberlab.domain.validation import (
+    evaluate_readiness,
+    evaluate_validation,
+    is_history_consistent,
+)
 
 
 class TestUnits(unittest.TestCase):
@@ -205,6 +209,40 @@ class TestFormulationDomain(unittest.TestCase):
         with self.assertRaises(RubberlabError) as ctx:
             resolve_ingredients(basis, ingredients)
         self.assertEqual(ctx.exception.code, "INVALID_ID")
+
+    def test_mass_range_bounds_exact(self):
+        basis = {"type": "RUBBER_MASS"}
+        # Lower bound inclusive: 1E-28 accepted; 9.9E-29 refused
+        resolved_min = resolve_ingredients(
+            basis, [{"family": "EPDM", "amount": "1E-28", "unit": "kg"}]
+        )
+        self.assertEqual(resolved_min[0].mass_kg, Decimal("1E-28"))
+        with self.assertRaises(RubberlabError) as ctx_low:
+            resolve_ingredients(basis, [{"family": "EPDM", "amount": "9.9E-29", "unit": "kg"}])
+        self.assertEqual(ctx_low.exception.code, "AMOUNT_OUT_OF_RANGE")
+
+        # Upper bound exclusive: 28 nines accepted; 1E+28 refused
+        max_ok = "9" * 28
+        resolved_max = resolve_ingredients(
+            basis, [{"family": "EPDM", "amount": max_ok, "unit": "kg"}]
+        )
+        self.assertEqual(resolved_max[0].mass_kg, Decimal(max_ok))
+        with self.assertRaises(RubberlabError) as ctx_high:
+            resolve_ingredients(basis, [{"family": "EPDM", "amount": "1E+28", "unit": "kg"}])
+        self.assertEqual(ctx_high.exception.code, "AMOUNT_OUT_OF_RANGE")
+
+    def test_history_consistency_pure_function(self):
+        self.assertTrue(is_history_consistent([1], [1]))
+        self.assertTrue(is_history_consistent([1, 2, 3], [3, 1, 2]))
+        # Gap in revision numbers
+        self.assertFalse(is_history_consistent([1, 3], [1, 3]))
+        # Revision with no audit event
+        self.assertFalse(is_history_consistent([1, 2], [1]))
+        # Revision with two audit events
+        self.assertFalse(is_history_consistent([1], [1, 1]))
+        # Empty or null event revision
+        self.assertFalse(is_history_consistent([], []))
+        self.assertFalse(is_history_consistent([1], [None]))
 
 
 if __name__ == "__main__":

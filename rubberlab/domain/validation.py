@@ -51,3 +51,17 @@ def evaluate_readiness(validation: Mapping[str, str]) -> tuple[str, list[str]]:
     blocking = [gate for gate, state in validation.items() if state not in PASSING_GATE_STATES]
     readiness = "READY" if not blocking else "BLOCKED"
     return readiness, blocking
+
+
+def is_history_consistent(
+    revision_numbers: Sequence[int],
+    event_revisions: Sequence[int | None],
+) -> bool:
+    if not revision_numbers:
+        return False
+    expected = list(range(1, len(revision_numbers) + 1))
+    if sorted(revision_numbers) != expected:
+        return False
+    if any(not isinstance(rev, int) or isinstance(rev, bool) for rev in event_revisions):
+        return False
+    return sorted(rev for rev in event_revisions if rev is not None) == expected

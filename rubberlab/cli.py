@@ -49,6 +49,30 @@ def _render_json(value: Any) -> str:
     raise TypeError(f"Unsupported JSON value type: {type(value).__name__}")
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in obj:
+            raise RubberlabError("DUPLICATE_KEY", f"Duplicate JSON key: {key!r}")
+        obj[key] = val
+    return obj
+
+
+def _parse_json_object(raw_text: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(
+            raw_text,
+            parse_float=Decimal,
+            parse_int=Decimal,
+            object_pairs_hook=_reject_duplicate_keys,
+        )
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise RubberlabError("INVALID_JSON", f"Invalid JSON input: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise RubberlabError("INVALID_JSON", "Formulation payload must be a JSON object")
+    return payload
+
+
 def _emit(payload: dict[str, Any]) -> None:
     text = _render_json(payload) + "\n"
     raw_buf = getattr(sys.stdout, "buffer", None)
@@ -145,11 +169,9 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             raise RubberlabError("INVALID_JSON", f"Input path is not a file: {file_path}")
         try:
             raw_text = file_path.read_text(encoding="utf-8-sig")
-            payload = json.loads(raw_text, parse_float=Decimal, parse_int=Decimal)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise RubberlabError("INVALID_JSON", f"Invalid JSON input: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise RubberlabError("INVALID_JSON", "Formulation payload must be a JSON object")
+        payload = _parse_json_object(raw_text)
         return sqlite_store.create_formulation(db_path, payload)
     if cmd == "show":
         rev = _parse_int_flag(args.revision, "--revision")

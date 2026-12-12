@@ -24,14 +24,17 @@ Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `
 - `DB_NOT_INITIALIZED` — database file is missing, empty, or missing a migration (never creates or modifies the file).
 - `DB_ERROR` — database path cannot be opened, is not a SQLite file, or timed out on lock.
 - `INTERNAL_ERROR` — unexpected internal error (exit 3, JSON error object, no traceback on stderr).
-- `INVALID_JSON` — unreadable, non-UTF-8, malformed, or non-object JSON input file.
+- `INVALID_JSON` — unreadable, non-UTF-8, malformed, too deeply nested, or non-object JSON input file.
+- `DUPLICATE_KEY` — any JSON object at any depth in `create --file` repeats a key.
 - `INVALID_ID` — required or provided identifier is missing, empty, whitespace-only, or padded with whitespace.
 - `INVALID_ARGUMENTS` — missing required CLI flag or invalid flag syntax/value.
 - `DUPLICATE_FAMILY` — same family repeated in `create` ingredients or within `--set`, `--grade`, or `--lot`.
 - `NO_CHANGES` — `revise` given no changes or producing ingredients equal to the latest revision.
 - `BASIS_MISMATCH` — declared `basis.rubber_mass_kg` disagrees with the exact sum of mass-unit rubber rows.
 - `NO_RUBBER` — formulation has no rubber-family row under a `RUBBER_MASS` basis.
+- `AMOUNT_OUT_OF_RANGE` — any stored mass or mass sum is outside the exact range `1E-28 <= m < 1E+28` kg.
 - `PRECISION_EXCEEDED` — a stored mass or mass sum cannot be represented exactly in 28 significant digits.
+- `HISTORY_INCONSISTENT` — a formulation's revisions are not contiguous `1..N` or do not each have exactly one audit event.
 - `DOCUMENT_TYPE_MISMATCH` — document referenced by `add-grade --tds-doc` is not of type `TDS`.
 - `SUPPLIER_MISMATCH` — `--tds-doc` belongs to a different supplier than `add-grade --supplier`.
 
@@ -46,5 +49,5 @@ Even with `mass_balance: PASS`, `material_identity: COMPLETE`, and `lot_traceabi
 
 ## Known Limits
 
-- SQLite triggers enforce append-only history against normal SQL (`UPDATE`, `DELETE`, `INSERT OR REPLACE`, `REPLACE INTO`, and post-seal inserts), but SQLite cannot prevent a user with direct file access from running `DROP TRIGGER` or `PRAGMA writable_schema`; cryptographic hash-chain tamper evidence is a later slice.
+- SQLite cannot prevent a user with direct file access from running `DROP TRIGGER` or `PRAGMA writable_schema`, and a user with SQL access who inserts a complete revision the way the tool does (revision row, ingredient rows, and audit event) cannot be told apart from the tool without a hash chain; cryptographic hash-chain tamper evidence is a later slice.
 - One ingredient row per material family per formulation revision; multiple distinct grades of the same family in one batch is a later slice.

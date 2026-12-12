@@ -23,7 +23,12 @@ from rubberlab.domain.units import (
     validate_family,
     validate_strict_id,
 )
-from rubberlab.domain.validation import FIXED_STATUS, evaluate_readiness, evaluate_validation
+from rubberlab.domain.validation import (
+    FIXED_STATUS,
+    evaluate_readiness,
+    evaluate_validation,
+    is_history_consistent,
+)
 from rubberlab.reference import (
     REFERENCE_BASIS,
     REFERENCE_FORMULATION_ID,
@@ -430,6 +435,7 @@ def revise_formulation(
             ).fetchone()
             if form_row is None:
                 raise RubberlabError("NOT_FOUND", f"Formulation not found: {formulation_id}")
+            _check_formulation_history_consistent(con, formulation_id)
 
             latest_rev = con.execute(
                 """
@@ -498,6 +504,26 @@ def revise_formulation(
     return {"formulation_id": formulation_id, "revision": new_revision}
 
 
+def _check_formulation_history_consistent(
+    con: sqlite3.Connection, formulation_id: str
+) -> None:
+    rev_rows = con.execute(
+        "SELECT revision FROM formulation_revision WHERE formulation_id = ?",
+        (formulation_id,),
+    ).fetchall()
+    event_rows = con.execute(
+        "SELECT revision FROM audit_event WHERE formulation_id = ?",
+        (formulation_id,),
+    ).fetchall()
+    revision_numbers = [int(row["revision"]) for row in rev_rows]
+    event_revisions = [row["revision"] for row in event_rows]
+    if not is_history_consistent(revision_numbers, event_revisions):
+        raise RubberlabError(
+            "HISTORY_INCONSISTENT",
+            f"Formulation history is inconsistent for: {formulation_id}",
+        )
+
+
 def _load_revision_record(
     con: sqlite3.Connection, formulation_id: str, revision: int | None
 ) -> dict[str, Any]:
@@ -507,6 +533,7 @@ def _load_revision_record(
     ).fetchone()
     if form_row is None:
         raise RubberlabError("NOT_FOUND", f"Formulation not found: {formulation_id}")
+    _check_formulation_history_consistent(con, formulation_id)
 
     if revision is None:
         rev_row = con.execute(

@@ -24,7 +24,7 @@ class TestSqliteStore(unittest.TestCase):
         first = sqlite_store.init_db(self.db)
         self.assertEqual(
             first["applied_migrations"],
-            ["0001_init.sql", "0002_history_guards.sql"],
+            ["0001_init.sql", "0002_history_guards.sql", "0003_integrity_guards.sql"],
         )
 
         second = sqlite_store.init_db(self.db)
@@ -37,7 +37,7 @@ class TestSqliteStore(unittest.TestCase):
             con.close()
         self.assertEqual(
             [r[0] for r in rows],
-            ["0001_init.sql", "0002_history_guards.sql"],
+            ["0001_init.sql", "0002_history_guards.sql", "0003_integrity_guards.sql"],
         )
 
     def test_turn1_db_upgrade_requires_init_db_and_preserves_data(self):
@@ -87,7 +87,10 @@ class TestSqliteStore(unittest.TestCase):
 
         # Running init-db applies only 0002_history_guards.sql and preserves revision 1.
         upgraded = sqlite_store.init_db(self.db)
-        self.assertEqual(upgraded["applied_migrations"], ["0002_history_guards.sql"])
+        self.assertEqual(
+            upgraded["applied_migrations"],
+            ["0002_history_guards.sql", "0003_integrity_guards.sql"],
+        )
         rec = sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)["formulation"]
         self.assertEqual(rec["revision"], 1)
         self.assertEqual(rec["calculated"]["total_mass_kg"], Decimal("110"))
@@ -200,6 +203,31 @@ class TestSqliteStore(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "INTERNAL_ERROR")
         self.assertIn("RuntimeError", body["error"]["message"])
         self.assertIn("boom", body["error"]["message"])
+
+    def test_duplicate_key_two_levels_deep_and_recursion_error_json(self):
+        sqlite_store.init_db(self.db)
+        dup_file = Path(self._tmp.name) / "dup.json"
+        dup_file.write_text(
+            '{"formulation_id":"T-DUP","basis":{"type":"RUBBER_MASS"},'
+            '"ingredients":[{"family":"EPDM","amount":"100","amount":"50","unit":"kg"}]}',
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["create", "--db", str(self.db), "--file", str(dup_file)])
+        self.assertEqual(rc, 2)
+        body = json.loads(buf.getvalue())
+        self.assertEqual(body["error"]["code"], "DUPLICATE_KEY")
+
+        deep_file = Path(self._tmp.name) / "deep.json"
+        deep_file.write_text("{" * 10 + "}" * 10, encoding="utf-8")
+        buf2 = io.StringIO()
+        with mock.patch("rubberlab.cli.json.loads", side_effect=RecursionError("max depth")):
+            with redirect_stdout(buf2):
+                rc2 = cli.main(["create", "--db", str(self.db), "--file", str(deep_file)])
+        self.assertEqual(rc2, 2)
+        body2 = json.loads(buf2.getvalue())
+        self.assertEqual(body2["error"]["code"], "INVALID_JSON")
 
 
 if __name__ == "__main__":

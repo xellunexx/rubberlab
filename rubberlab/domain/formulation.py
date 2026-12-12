@@ -10,9 +10,13 @@ from rubberlab.domain.units import (
     FRACTION_TOLERANCE,
     RUBBER_FAMILIES,
     exact_mass_context,
+    exact_mass_product,
+    exact_mass_sum,
+    exact_phr_mass,
     parse_family_assignment,
     parse_positive_decimal,
     parse_set_spec,
+    require_exact_mass,
     to_kg,
     validate_family,
     validate_strict_id,
@@ -105,7 +109,9 @@ def resolve_ingredients(
 
     declared_rubber_mass: Decimal | None = None
     if "rubber_mass_kg" in basis and basis["rubber_mass_kg"] is not None:
-        declared_rubber_mass = parse_positive_decimal(basis["rubber_mass_kg"])
+        declared_rubber_mass = require_exact_mass(
+            parse_positive_decimal(basis["rubber_mass_kg"])
+        )
 
     parsed_rows: list[tuple[str, Decimal, str, str | None, str | None]] = []
     seen_families: set[str] = set()
@@ -160,15 +166,13 @@ def resolve_ingredients(
                 "FRACTIONS_NOT_NORMALIZED",
                 f"Rubber fractions must sum to 1 within {FRACTION_TOLERANCE}, got {fraction_sum}",
             )
-        with exact_mass_context():
-            for family, amount, _unit, _gid, _lid in rubber_rows:
-                rubber_masses[family] = amount * declared_rubber_mass
-            rubber_mass_kg = sum(rubber_masses.values(), Decimal("0"))
+        for family, amount, _unit, _gid, _lid in rubber_rows:
+            rubber_masses[family] = exact_mass_product(amount, declared_rubber_mass)
+        rubber_mass_kg = exact_mass_sum(list(rubber_masses.values()))
     else:
         for family, amount, unit, _gid, _lid in rubber_rows:
             rubber_masses[family] = to_kg(amount, unit)
-        with exact_mass_context():
-            rubber_mass_kg = sum(rubber_masses.values(), Decimal("0"))
+        rubber_mass_kg = exact_mass_sum(list(rubber_masses.values()))
         if declared_rubber_mass is not None and rubber_mass_kg != declared_rubber_mass:
             raise RubberlabError(
                 "BASIS_MISMATCH",
@@ -185,8 +189,7 @@ def resolve_ingredients(
                     "BASIS_REQUIRED",
                     "phr requires a positive rubber mass from rubber-family ingredients",
                 )
-            with exact_mass_context():
-                mass_kg = (amount * rubber_mass_kg) / Decimal("100")
+            mass_kg = exact_phr_mass(amount, rubber_mass_kg)
         else:
             mass_kg = to_kg(amount, unit)
         resolved.append(
@@ -198,13 +201,11 @@ def resolve_ingredients(
             )
         )
 
-    # Verify stored sums fit exactly within 28-digit precision.
-    with exact_mass_context():
-        _total_check = sum((ing.mass_kg for ing in resolved), Decimal("0"))
-        _binder_check = sum(
-            (ing.mass_kg for ing in resolved if ing.family == "PU_BINDER"),
-            Decimal("0"),
-        )
+    # Verify stored sums are in range and fit exactly within 28-digit precision.
+    exact_mass_sum([ing.mass_kg for ing in resolved])
+    binder_masses = [ing.mass_kg for ing in resolved if ing.family == "PU_BINDER"]
+    if binder_masses:
+        exact_mass_sum(binder_masses)
 
     return resolved
 
