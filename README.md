@@ -16,8 +16,9 @@ Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `
 - `revise --db <file> --formulation <id> [--set FAMILY=<num><unit>]... [--grade FAMILY=<id>]... [--lot FAMILY=<id>]... --reason <text>` — append a new revision and one audit event.
 - `audit --db <file>` — list append-only audit events with local ISO 8601 timestamps.
 - `add-document --db <file> --doc-id <id> --type TDS|SDS|COA --supplier <name> --title <t> --revision <r> --file <path>` — register a document with SHA-256 and its resolved absolute path.
-- `add-grade --db <file> --grade-id <id> --family <fam> --supplier <name> --grade-code <code> --tds-doc <doc_id>` — register a grade (`QUARANTINED`, `UNKNOWN`) against a same-supplier TDS.
-- `add-lot --db <file> --lot-id <id> --grade-id <id> --supplier-lot <lot>` — register a lot linked to a grade.
+- `add-grade --db <file> --grade-id <id> --family <fam> --supplier <name> --grade-code <code> --tds-doc <doc_id> [--sds-doc <doc_id>]` — register a grade (`QUARANTINED`, `UNKNOWN`) against a same-supplier TDS and optional SDS.
+- `add-lot --db <file> --lot-id <id> --grade-id <id> --supplier-lot <lot> [--coa-doc <doc_id>]` — register a lot linked to a grade and optional same-supplier COA.
+- `verify-documents --db <file>` — read-only check of all registered document files against stored SHA-256 (`MATCH`, `CHANGED`, `MISSING`).
 
 ## Hardening Error Codes
 
@@ -54,4 +55,6 @@ Even with `mass_balance: PASS`, `material_identity: COMPLETE`, and `lot_traceabi
 - SQLite cannot prevent a user with direct file access from running `DROP TRIGGER` or `PRAGMA writable_schema`, and a user with SQL access who inserts a complete revision the way the tool does (revision row, ingredient rows, and audit event) cannot be told apart from the tool without a hash chain; cryptographic hash-chain tamper evidence is a later slice.
 - A formulation header row inserted by raw SQL with no revision cannot be told apart by a trigger from the first half of an honest `create`; the tool answers `HISTORY_INCONSISTENT` for that id.
 - Rows an older tool left behind (duplicate grades or lots, untitled documents) are kept as they are by the upgrade.
+- A grade or lot registered without an SDS or COA keeps `null`, because registry rows are insert-only.
+- `verify-documents` does not change any gate.
 - One ingredient row per material family per formulation revision; multiple distinct grades of the same family in one batch is a later slice.

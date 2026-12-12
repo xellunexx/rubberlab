@@ -1,6 +1,7 @@
 """SQLite store with transactional migrations and append-only formulation history."""
 
 import hashlib
+import os
 import re
 import sqlite3
 import uuid
@@ -784,12 +785,15 @@ def add_grade(
     supplier_name: str,
     grade_code: str,
     tds_doc_id: str,
+    sds_doc_id: str | None = None,
 ) -> dict[str, Any]:
     grade_id = validate_strict_id(grade_id, "grade_id")
     validated_family = validate_family(family)
     supplier_name = validate_strict_id(supplier_name, "supplier")
     grade_code = validate_strict_id(grade_code, "grade_code")
     tds_doc_id = validate_strict_id(tds_doc_id, "tds_doc")
+    if sds_doc_id is not None:
+        sds_doc_id = validate_strict_id(sds_doc_id, "sds_doc")
     _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
@@ -826,6 +830,29 @@ def add_grade(
                     f"Document {tds_doc_id} belongs to supplier {doc_row['supplier_name']!r}, not {supplier_name!r}",
                 )
 
+            if sds_doc_id is not None:
+                sds_row = con.execute(
+                    """
+                    SELECT d.document_id, d.document_type, d.supplier_id, s.name AS supplier_name
+                    FROM supplier_document d
+                    JOIN supplier s ON s.supplier_id = d.supplier_id
+                    WHERE d.document_id = ?
+                    """,
+                    (sds_doc_id,),
+                ).fetchone()
+                if sds_row is None:
+                    raise RubberlabError("UNKNOWN_DOCUMENT", f"Unknown SDS document: {sds_doc_id}")
+                if sds_row["document_type"] != "SDS":
+                    raise RubberlabError(
+                        "DOCUMENT_TYPE_MISMATCH",
+                        f"Document {sds_doc_id} has type {sds_row['document_type']}, expected SDS",
+                    )
+                if sds_row["supplier_id"] != doc_row["supplier_id"]:
+                    raise RubberlabError(
+                        "SUPPLIER_MISMATCH",
+                        f"Document {sds_doc_id} belongs to supplier {sds_row['supplier_name']!r}, not {supplier_name!r}",
+                    )
+
             dup_grade = con.execute(
                 "SELECT 1 FROM material_grade WHERE supplier_id = ? AND grade_code = ?",
                 (doc_row["supplier_id"], grade_code),
@@ -841,8 +868,8 @@ def add_grade(
                 """
                 INSERT INTO material_grade (
                     grade_id, family, supplier_id, grade_code,
-                    tds_document_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    tds_document_id, sds_document_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     grade_id,
@@ -850,6 +877,7 @@ def add_grade(
                     doc_row["supplier_id"],
                     grade_code,
                     tds_doc_id,
+                    sds_doc_id,
                     now_iso,
                 ),
             )
@@ -877,17 +905,20 @@ def add_lot(
     lot_id: str,
     grade_id: str,
     supplier_lot: str,
+    coa_doc_id: str | None = None,
 ) -> dict[str, Any]:
     lot_id = validate_strict_id(lot_id, "lot_id")
     grade_id = validate_strict_id(grade_id, "grade_id")
     supplier_lot = validate_strict_id(supplier_lot, "supplier_lot")
+    if coa_doc_id is not None:
+        coa_doc_id = validate_strict_id(coa_doc_id, "coa_doc")
     _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
         con.execute("BEGIN IMMEDIATE")
         try:
             grade_row = con.execute(
-                "SELECT 1 FROM material_grade WHERE grade_id = ?",
+                "SELECT grade_id, supplier_id FROM material_grade WHERE grade_id = ?",
                 (grade_id,),
             ).fetchone()
             if grade_row is None:
@@ -899,6 +930,29 @@ def add_lot(
             ).fetchone()
             if existing is not None:
                 raise RubberlabError("ALREADY_EXISTS", f"Lot already exists: {lot_id}")
+
+            if coa_doc_id is not None:
+                coa_row = con.execute(
+                    """
+                    SELECT d.document_id, d.document_type, d.supplier_id, s.name AS supplier_name
+                    FROM supplier_document d
+                    JOIN supplier s ON s.supplier_id = d.supplier_id
+                    WHERE d.document_id = ?
+                    """,
+                    (coa_doc_id,),
+                ).fetchone()
+                if coa_row is None:
+                    raise RubberlabError("UNKNOWN_DOCUMENT", f"Unknown COA document: {coa_doc_id}")
+                if coa_row["document_type"] != "COA":
+                    raise RubberlabError(
+                        "DOCUMENT_TYPE_MISMATCH",
+                        f"Document {coa_doc_id} has type {coa_row['document_type']}, expected COA",
+                    )
+                if coa_row["supplier_id"] != grade_row["supplier_id"]:
+                    raise RubberlabError(
+                        "SUPPLIER_MISMATCH",
+                        f"Document {coa_doc_id} belongs to supplier {coa_row['supplier_name']!r}, not the grade's supplier",
+                    )
 
             dup_lot = con.execute(
                 "SELECT 1 FROM material_lot WHERE grade_id = ? AND supplier_lot = ?",
@@ -913,10 +967,10 @@ def add_lot(
             now_iso = _local_iso_now()
             con.execute(
                 """
-                INSERT INTO material_lot (lot_id, grade_id, supplier_lot, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO material_lot (lot_id, grade_id, supplier_lot, coa_document_id, created_at)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (lot_id, grade_id, supplier_lot, now_iso),
+                (lot_id, grade_id, supplier_lot, coa_doc_id, now_iso),
             )
             con.execute("COMMIT")
         except Exception:
@@ -931,4 +985,61 @@ def add_lot(
         con.close()
 
     return {"lot_id": lot_id, "grade_id": grade_id}
+
+
+def verify_documents(db_path: Path) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            rows = con.execute(
+                """
+                SELECT d.document_id, d.document_type, s.name AS supplier_name,
+                       d.title, d.revision, d.file_path, d.sha256
+                FROM supplier_document d
+                JOIN supplier s ON s.supplier_id = d.supplier_id
+                ORDER BY d.document_id ASC
+                """
+            ).fetchall()
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    counts = {"MATCH": 0, "CHANGED": 0, "MISSING": 0}
+    documents: list[dict[str, Any]] = []
+    for row in rows:
+        stored_path = str(row["file_path"])
+        stored_sha = str(row["sha256"])
+        status = "MISSING"
+        if os.path.isabs(stored_path):
+            candidate = Path(stored_path)
+            if candidate.is_file():
+                try:
+                    fresh_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                except OSError:
+                    status = "MISSING"
+                else:
+                    status = "MATCH" if fresh_sha == stored_sha else "CHANGED"
+        counts[status] += 1
+        documents.append(
+            {
+                "doc_id": str(row["document_id"]),
+                "type": str(row["document_type"]),
+                "supplier": str(row["supplier_name"]),
+                "title": str(row["title"]),
+                "revision": str(row["revision"]),
+                "file_path": stored_path,
+                "sha256": stored_sha,
+                "status": status,
+            }
+        )
+
+    return {"documents": documents, "counts": counts}
 

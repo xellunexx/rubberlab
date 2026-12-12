@@ -30,6 +30,7 @@ class TestSqliteStore(unittest.TestCase):
                 "0002_history_guards.sql",
                 "0003_integrity_guards.sql",
                 "0004_registry_guards.sql",
+                "0005_document_link_guards.sql",
             ],
         )
 
@@ -48,6 +49,7 @@ class TestSqliteStore(unittest.TestCase):
                 "0002_history_guards.sql",
                 "0003_integrity_guards.sql",
                 "0004_registry_guards.sql",
+                "0005_document_link_guards.sql",
             ],
         )
 
@@ -104,6 +106,7 @@ class TestSqliteStore(unittest.TestCase):
                 "0002_history_guards.sql",
                 "0003_integrity_guards.sql",
                 "0004_registry_guards.sql",
+                "0005_document_link_guards.sql",
             ],
         )
         rec = sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)["formulation"]
@@ -371,6 +374,105 @@ class TestSqliteStore(unittest.TestCase):
             con.close()
         self.assertTrue(os.path.isabs(stored), f"Expected absolute path, got {stored!r}")
         self.assertTrue(os.path.samefile(stored, doc_file))
+
+    def test_plain_sql_grade_with_wrong_tds_link_raises(self):
+        sqlite_store.init_db(self.db)
+        sds_file = Path(self._tmp.name) / "sds.pdf"
+        sds_file.write_bytes(b"sds sheet")
+        sqlite_store.add_document(self.db, "S1", "SDS", "SupA", "Safety Sheet", "A", sds_file)
+
+        con = sqlite3.connect(str(self.db))
+        try:
+            sup_id = con.execute("SELECT supplier_id FROM supplier WHERE name = 'SupA'").fetchone()[0]
+            with self.assertRaises(sqlite3.DatabaseError):
+                con.execute(
+                    "INSERT INTO material_grade "
+                    "(grade_id, family, supplier_id, grade_code, tds_document_id, created_at) "
+                    "VALUES ('G-BAD', 'EPDM', ?, 'X1', 'S1', '2026-12-12T12:00:00+02:00')",
+                    (sup_id,),
+                )
+            con.rollback()
+        finally:
+            con.close()
+
+    def test_sds_and_coa_links_stored_and_provenance_enforced(self):
+        sqlite_store.init_db(self.db)
+        f = Path(self._tmp.name) / "doc.pdf"
+        f.write_bytes(b"doc bytes")
+        sqlite_store.add_document(self.db, "T-A", "TDS", "SupA", "TDS A", "1", f)
+        sqlite_store.add_document(self.db, "S-A", "SDS", "SupA", "SDS A", "1", f)
+        sqlite_store.add_document(self.db, "C-A", "COA", "SupA", "COA A", "1", f)
+        sqlite_store.add_document(self.db, "C-B", "COA", "SupB", "COA B", "1", f)
+
+        sqlite_store.add_grade(self.db, "G1", "EPDM", "SupA", "X1", "T-A", sds_doc_id="S-A")
+        sqlite_store.add_lot(self.db, "L1", "G1", "LOT-1", coa_doc_id="C-A")
+
+        con = sqlite3.connect(str(self.db))
+        try:
+            g_sds = con.execute(
+                "SELECT sds_document_id FROM material_grade WHERE grade_id = 'G1'"
+            ).fetchone()[0]
+            l_coa = con.execute(
+                "SELECT coa_document_id FROM material_lot WHERE lot_id = 'L1'"
+            ).fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(g_sds, "S-A")
+        self.assertEqual(l_coa, "C-A")
+
+        with self.assertRaises(RubberlabError) as ctx_sds:
+            sqlite_store.add_grade(self.db, "G2", "EPDM", "SupA", "X2", "T-A", sds_doc_id="T-A")
+        self.assertEqual(ctx_sds.exception.code, "DOCUMENT_TYPE_MISMATCH")
+
+        with self.assertRaises(RubberlabError) as ctx_coa:
+            sqlite_store.add_lot(self.db, "L2", "G1", "LOT-2", coa_doc_id="C-B")
+        self.assertEqual(ctx_coa.exception.code, "SUPPLIER_MISMATCH")
+
+    def test_verify_documents_reports_match_changed_and_missing(self):
+        sqlite_store.init_db(self.db)
+        f1 = Path(self._tmp.name) / "d1.pdf"
+        f2 = Path(self._tmp.name) / "d2.pdf"
+        f3 = Path(self._tmp.name) / "d3.pdf"
+        f1.write_bytes(b"file one")
+        f2.write_bytes(b"file two")
+        f3.write_bytes(b"file three")
+        sqlite_store.add_document(self.db, "D1", "TDS", "SupA", "T1", "1", f1)
+        sqlite_store.add_document(self.db, "D2", "SDS", "SupA", "T2", "1", f2)
+        sqlite_store.add_document(self.db, "D3", "COA", "SupA", "T3", "1", f3)
+
+        f2.write_bytes(b"file two modified")
+        f3.unlink()
+
+        out = sqlite_store.verify_documents(self.db)
+        statuses = {d["doc_id"]: d["status"] for d in out["documents"]}
+        self.assertEqual(statuses, {"D1": "MATCH", "D2": "CHANGED", "D3": "MISSING"})
+        self.assertEqual(out["counts"], {"MATCH": 1, "CHANGED": 1, "MISSING": 1})
+
+    def test_reads_answer_while_write_transaction_is_open(self):
+        sqlite_store.init_db(self.db)
+        sqlite_store.import_reference(self.db)
+        f1 = Path(self._tmp.name) / "d1.pdf"
+        f1.write_bytes(b"file one")
+        sqlite_store.add_document(self.db, "D1", "TDS", "SupA", "T1", "1", f1)
+
+        writer = sqlite3.connect(str(self.db), isolation_level=None)
+        try:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute(
+                "INSERT INTO supplier (supplier_id, name, created_at) "
+                "VALUES ('S-UNCOMMITTED', 'Uncommitted', '2026-12-12T12:00:00+02:00')"
+            )
+            rec = sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)["formulation"]
+            self.assertEqual(rec["revision"], 1)
+            val = sqlite_store.validate_formulation(self.db, REFERENCE_FORMULATION_ID)
+            self.assertEqual(val["production_readiness"], "BLOCKED")
+            events = sqlite_store.list_audit_events(self.db)["events"]
+            self.assertEqual(len(events), 1)
+            docs = sqlite_store.verify_documents(self.db)
+            self.assertEqual(docs["counts"], {"MATCH": 1, "CHANGED": 0, "MISSING": 0})
+            writer.execute("ROLLBACK")
+        finally:
+            writer.close()
 
 
 if __name__ == "__main__":

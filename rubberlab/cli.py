@@ -141,6 +141,7 @@ def _build_parser() -> _JsonArgumentParser:
     p_rev.add_argument("--reason", default=None)
 
     add_db_cmd("audit")
+    add_db_cmd("verify-documents")
 
     p_doc = add_db_cmd("add-document")
     p_doc.add_argument("--doc-id", required=True)
@@ -156,11 +157,13 @@ def _build_parser() -> _JsonArgumentParser:
     p_grade.add_argument("--supplier", required=True)
     p_grade.add_argument("--grade-code", required=True)
     p_grade.add_argument("--tds-doc", required=True)
+    p_grade.add_argument("--sds-doc", default=None)
 
     p_lot = add_db_cmd("add-lot")
     p_lot.add_argument("--lot-id", required=True)
     p_lot.add_argument("--grade-id", required=True)
     p_lot.add_argument("--supplier-lot", required=True)
+    p_lot.add_argument("--coa-doc", default=None)
 
     return parser
 
@@ -204,6 +207,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         )
     if cmd == "audit":
         return sqlite_store.list_audit_events(db_path)
+    if cmd == "verify-documents":
+        return sqlite_store.verify_documents(db_path)
     if cmd == "add-document":
         return sqlite_store.add_document(
             db_path=db_path,
@@ -222,6 +227,7 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             supplier_name=args.supplier,
             grade_code=args.grade_code,
             tds_doc_id=args.tds_doc,
+            sds_doc_id=args.sds_doc,
         )
     if cmd == "add-lot":
         return sqlite_store.add_lot(
@@ -229,6 +235,7 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             lot_id=args.lot_id,
             grade_id=args.grade_id,
             supplier_lot=args.supplier_lot,
+            coa_doc_id=args.coa_doc,
         )
 
     raise RubberlabError("INVALID_ARGUMENTS", f"Unknown command: {cmd}")
