@@ -244,6 +244,30 @@ class TestFormulationDomain(unittest.TestCase):
         self.assertFalse(is_history_consistent([], []))
         self.assertFalse(is_history_consistent([1], [None]))
 
+    def test_phr_mass_below_range_refused_and_at_lower_bound_accepted(self):
+        basis = {"type": "RUBBER_MASS"}
+        # 1E-7 phr on 1E-20 kg rubber = 1E-29 kg -> AMOUNT_OUT_OF_RANGE
+        with self.assertRaises(RubberlabError) as ctx:
+            resolve_ingredients(
+                basis,
+                [
+                    {"family": "EPDM", "amount": "1E-20", "unit": "kg"},
+                    {"family": "PIGMENT", "amount": "1E-7", "unit": "phr"},
+                ],
+            )
+        self.assertEqual(ctx.exception.code, "AMOUNT_OUT_OF_RANGE")
+
+        # 1E-6 phr on 1E-20 kg rubber = 1E-28 kg -> accepted
+        resolved = resolve_ingredients(
+            basis,
+            [
+                {"family": "EPDM", "amount": "1E-20", "unit": "kg"},
+                {"family": "PIGMENT", "amount": "1E-6", "unit": "phr"},
+            ],
+        )
+        masses = {ing.family: ing.mass_kg for ing in resolved}
+        self.assertEqual(masses, {"EPDM": Decimal("1E-20"), "PIGMENT": Decimal("1E-28")})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -50,4 +50,5 @@ Even with `mass_balance: PASS`, `material_identity: COMPLETE`, and `lot_traceabi
 ## Known Limits
 
 - SQLite cannot prevent a user with direct file access from running `DROP TRIGGER` or `PRAGMA writable_schema`, and a user with SQL access who inserts a complete revision the way the tool does (revision row, ingredient rows, and audit event) cannot be told apart from the tool without a hash chain; cryptographic hash-chain tamper evidence is a later slice.
+- A formulation header row inserted by raw SQL with no revision cannot be told apart by a trigger from the first half of an honest `create`; the tool answers `HISTORY_INCONSISTENT` for that id.
 - One ingredient row per material family per formulation revision; multiple distinct grades of the same family in one batch is a later slice.

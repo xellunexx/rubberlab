@@ -229,6 +229,62 @@ class TestSqliteStore(unittest.TestCase):
         body2 = json.loads(buf2.getvalue())
         self.assertEqual(body2["error"]["code"], "INVALID_JSON")
 
+    def test_show_and_validate_reads_run_in_one_transaction(self):
+        sqlite_store.init_db(self.db)
+        sqlite_store.import_reference(self.db)
+
+        real_connect = sqlite3.connect
+
+        def run_and_observe(fn, *args):
+            select_in_tx: list[tuple[str, bool]] = []
+            begin_statements: list[str] = []
+
+            class ObservingConnection(sqlite3.Connection):
+                def execute(self, sql, *params):
+                    upper = sql.strip().upper()
+                    if upper.startswith("BEGIN"):
+                        begin_statements.append(upper)
+                    if upper.startswith("SELECT") and "SCHEMA_MIGRATION" not in upper and "SQLITE_MASTER" not in upper:
+                        select_in_tx.append((upper, bool(self.in_transaction)))
+                    return super().execute(sql, *params)
+
+            def patched_connect(*c_args, **c_kwargs):
+                c_kwargs["factory"] = ObservingConnection
+                return real_connect(*c_args, **c_kwargs)
+
+            with mock.patch.object(sqlite_store.sqlite3, "connect", side_effect=patched_connect):
+                fn(*args)
+            return begin_statements, select_in_tx
+
+        for label, fn in (
+            ("show", sqlite_store.show_formulation),
+            ("validate", sqlite_store.validate_formulation),
+        ):
+            with self.subTest(cmd=label):
+                begins, selects = run_and_observe(fn, self.db, REFERENCE_FORMULATION_ID)
+                self.assertEqual(begins, ["BEGIN"])
+                self.assertGreaterEqual(len(selects), 4)
+                self.assertTrue(
+                    all(in_tx for _sql, in_tx in selects),
+                    f"{label} executed SELECT outside a transaction: {selects}",
+                )
+
+    def test_json_number_beyond_decimal_returns_invalid_amount(self):
+        sqlite_store.init_db(self.db)
+        big_file = Path(self._tmp.name) / "big.json"
+        big_file.write_text(
+            '{"formulation_id":"T-BIG","basis":{"type":"RUBBER_MASS"},'
+            '"ingredients":[{"family":"EPDM","amount":1e1000000000000000000,"unit":"kg"}]}',
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["create", "--db", str(self.db), "--file", str(big_file)])
+        self.assertEqual(rc, 2)
+        body = json.loads(buf.getvalue())
+        self.assertIs(body["ok"], False)
+        self.assertEqual(body["error"]["code"], "INVALID_AMOUNT")
+
 
 if __name__ == "__main__":
     unittest.main()

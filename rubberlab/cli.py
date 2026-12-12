@@ -8,7 +8,7 @@ Every invocation prints exactly one UTF-8 JSON object to stdout:
 import argparse
 import json
 import sys
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, NoReturn, Sequence
 
@@ -49,6 +49,20 @@ def _render_json(value: Any) -> str:
     raise TypeError(f"Unsupported JSON value type: {type(value).__name__}")
 
 
+class _UnrepresentableJsonNumber:
+    """Marker for a valid JSON number whose exponent exceeds decimal limits."""
+
+    def __init__(self, raw: str) -> None:
+        self.raw = raw
+
+
+def _parse_json_number(raw: str) -> Decimal | _UnrepresentableJsonNumber:
+    try:
+        return Decimal(raw)
+    except InvalidOperation:
+        return _UnrepresentableJsonNumber(raw)
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     obj: dict[str, Any] = {}
     for key, val in pairs:
@@ -62,8 +76,8 @@ def _parse_json_object(raw_text: str) -> dict[str, Any]:
     try:
         payload = json.loads(
             raw_text,
-            parse_float=Decimal,
-            parse_int=Decimal,
+            parse_float=_parse_json_number,
+            parse_int=_parse_json_number,
             object_pairs_hook=_reject_duplicate_keys,
         )
     except (json.JSONDecodeError, RecursionError) as exc:

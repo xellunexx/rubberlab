@@ -617,35 +617,37 @@ def _load_revision_record(
     }
 
 
-def show_formulation(
+def _read_revision_record(
     db_path: Path, formulation_id: str, revision: int | None = None
 ) -> dict[str, Any]:
     _ensure_initialized(db_path)
     con = _connect(db_path)
     try:
-        record = _load_revision_record(con, formulation_id, revision)
+        con.execute("BEGIN")
+        try:
+            return _load_revision_record(con, formulation_id, revision)
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
     except RubberlabError:
         raise
     except sqlite3.Error as exc:
         raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
     finally:
         con.close()
+
+
+def show_formulation(
+    db_path: Path, formulation_id: str, revision: int | None = None
+) -> dict[str, Any]:
+    record = _read_revision_record(db_path, formulation_id, revision)
     return {"formulation": record}
 
 
 def validate_formulation(
     db_path: Path, formulation_id: str, revision: int | None = None
 ) -> dict[str, Any]:
-    _ensure_initialized(db_path)
-    con = _connect(db_path)
-    try:
-        record = _load_revision_record(con, formulation_id, revision)
-    except RubberlabError:
-        raise
-    except sqlite3.Error as exc:
-        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
-    finally:
-        con.close()
+    record = _read_revision_record(db_path, formulation_id, revision)
     validation = record["validation"]
     readiness, blocking = evaluate_readiness(validation)
     return {
