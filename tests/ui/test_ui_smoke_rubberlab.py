@@ -164,12 +164,64 @@ def run_ui_smoke(out_dir: Path) -> None:
                     page.on("request", _on_request)
                     page.on("response", _on_response)
 
-                    # 1. Load main workbench at 1440x900
+                    # 0. Slice 6: Default / renders Bulgarian Shop-Floor Mixer/Press Workbench (Цех / Смесител)
                     page.goto(base_url + "/", wait_until="networkidle", timeout=15000)
+                    page.wait_for_function(
+                        "() => window.__RUBBERLAB_SHOPFLOOR_READY === true && document.querySelector('#tab-shopfloor').classList.contains('active')",
+                        timeout=12000,
+                    )
+                    assert page.locator(".sf-profile-card").count() == 6, "Expected 6 Innoflex product profile cards"
+                    assert page.locator("#sf-compare-grid .sf-cmp-card").count() == 3, "Expected 3 press-time comparison cards (14/17/18 min)"
+                    assert page.locator("#sf-sapromat-grid .sf-sap-card").count() == 8, "Expected 8 Sapromat indicator cards"
+                    mixer_bbox = page.locator("#sf-mixer-svg").bounding_box()
+                    assert mixer_bbox and mixer_bbox["width"] > 150 and mixer_bbox["height"] > 80, (
+                        f"Shopfloor mixer SVG invalid bbox: {mixer_bbox}"
+                    )
+                    ov_sf_1440 = page.evaluate(
+                        "() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"
+                    )
+                    assert ov_sf_1440["sw"] <= ov_sf_1440["cw"] + 1, (
+                        f"Horizontal overflow on Shopfloor at 1440x900: {ov_sf_1440}"
+                    )
 
+                    # Live kg/L update in mixer
+                    prev_sf = page.evaluate("() => window.__RUBBERLAB_SHOPFLOOR_COUNT || 0")
+                    page.locator("#sf-binder-l").fill("7.4")
+                    page.locator("#sf-binder-l").dispatch_event("input")
+                    page.wait_for_function(
+                        "(prev) => (window.__RUBBERLAB_SHOPFLOOR_COUNT || 0) > prev",
+                        arg=prev_sf,
+                        timeout=8000,
+                    )
+
+                    # Click Formula Optimizer
+                    page.locator("#btn-sf-optimize").click()
+                    page.locator("#sf-opt-banner").wait_for(state="visible", timeout=15000)
+                    assert page.locator(".sf-opt-alt-card").count() >= 1, "Expected Pareto alternatives from optimizer"
+
+                    # Capture Shop-Floor screenshot at 1440x900 for visual inspection
+                    page.screenshot(path=str(out_dir / "ui-1440-shopfloor.png"), full_page=True)
+
+                    # Check zero horizontal overflow on Shopfloor at 1280x800 too
+                    page.set_viewport_size({"width": 1280, "height": 800})
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+                    ov_sf_1280 = page.evaluate(
+                        "() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"
+                    )
+                    assert ov_sf_1280["sw"] <= ov_sf_1280["cw"] + 1, (
+                        f"Horizontal overflow on Shopfloor at 1280x800: {ov_sf_1280}"
+                    )
+                    page.set_viewport_size({"width": 1440, "height": 900})
+
+                    # 1. Handoff to Scientific Lab via "Отвори в Научна лаборатория ->"
+                    page.locator("#btn-sf-to-lab").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('#tab-lab').classList.contains('active')",
+                        timeout=6000,
+                    )
                     # Wait for live coupled simulation & 3D viewport ready
                     page.wait_for_function(
-                        "() => window.__RUBBERLAB_TWIN_READY === true && document.querySelector('#twin-viewport canvas') !== null",
+                        "() => window.__RUBBERLAB_TWIN_READY === true && document.querySelector('#twin-viewport canvas') !== null && (window.__RUBBERLAB_SIM_COUNT || 0) >= 1",
                         timeout=12000,
                     )
                     page.wait_for_function(

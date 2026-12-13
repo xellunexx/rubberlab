@@ -8,6 +8,7 @@ import {
 import { ScienceDrawer } from "./js/science_drawer.js";
 import { ModeBannerController } from "./js/mode_banner.js";
 import { LabCalibrationPanel } from "./js/lab_panel.js";
+import { ShopfloorWorkbench } from "./js/shopfloor.js";
 
 const PRESETS = {
   epdm_40mm_1k: {
@@ -84,6 +85,8 @@ let twin3d = null;
 let scienceDrawer = null;
 let modeBanner = null;
 let labPanel = null;
+let shopfloor = null;
+let labInitialized = false;
 
 window.__RUBBERLAB_SIM_COUNT = 0;
 
@@ -599,6 +602,65 @@ async function loadAudit() {
   }
 }
 
+function ensureTwinAndLabReady({ runSim = true } = {}) {
+  if (!twin3d) {
+    twin3d = new RubberlabTwin3D({
+      container: $("twin-viewport"),
+      fallbackWrap: $("fallback-2d-wrap"),
+      fallbackCanvas: $("process-canvas"),
+      calloutContainer: $("twin-callouts"),
+      onPick: (meta) => {
+        scienceDrawer.open({
+          tab: meta.family ? "substances" : "citations",
+          family: meta.family || null,
+          topic: meta.topic || null,
+          pickLabel: meta.label || null,
+        });
+      },
+    });
+  }
+  if (!labInitialized) {
+    labInitialized = true;
+    if (runSim) {
+      applyPreset(activePresetKey);
+    }
+  } else {
+    if (twin3d && typeof twin3d._resize === "function") twin3d._resize();
+    renderLabProtocol();
+  }
+}
+
+function openShopfloorRecipeInLab(handoff) {
+  if (!handoff) return;
+  document.querySelectorAll(".tab").forEach((t) => {
+    const active = t.dataset.tab === "lab";
+    t.classList.toggle("active", active);
+    t.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === "tab-lab");
+  });
+  ensureTwinAndLabReady({ runSim: false });
+  liveState = {
+    ...liveState,
+    binderType: handoff.binder_system_type || "PU_2K_NCO_OH",
+    platenTemp: Number(handoff.platen_temp_c ?? 130),
+    mixTemp: Number(handoff.initial_mix_temp_c ?? 22),
+    pressTime: Number(handoff.press_time_min ?? 17),
+    hydPressure: Number(handoff.hydraulic_pressure_bar ?? 150),
+    puPct: Number(handoff.binder_pct ?? 9.5),
+    epdmShare: Number(handoff.epdm_ratio_pct ?? 0),
+    moisture: Number(handoff.moisture_pct ?? 0.15),
+    thickness: Number(handoff.thickness_mm ?? 45),
+  };
+  baselineState = { ...liveState };
+  baselineSimData = null;
+  syncSlidersFromState(liveState);
+  renderLabProtocol();
+  runCoupledSimulation(true);
+  showToast("Рецептата от Цеха е заредена в Научната лаборатория.");
+}
+
 function switchTab(target) {
   document.querySelectorAll(".tab").forEach((t) => {
     const active = t.dataset.tab === target;
@@ -608,6 +670,7 @@ function switchTab(target) {
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `tab-${target}`);
   });
+  if (target === "lab") ensureTwinAndLabReady();
   if (target === "calibration" && labPanel) labPanel.load();
   if (target === "formulations") loadFormulations();
   if (target === "registry") loadRegistry();
@@ -617,6 +680,11 @@ function switchTab(target) {
 async function init() {
   scienceDrawer = new ScienceDrawer({ api, onError: showToast });
   labPanel = new LabCalibrationPanel({ api, showToast });
+  shopfloor = new ShopfloorWorkbench({
+    api,
+    showToast,
+    onOpenInLab: openShopfloorRecipeInLab,
+  });
   modeBanner = new ModeBannerController((mode) => {
     if (mode === "LABORATORY") {
       switchTab("calibration");
@@ -626,25 +694,16 @@ async function init() {
     }
   });
 
-  twin3d = new RubberlabTwin3D({
-    container: $("twin-viewport"),
-    fallbackWrap: $("fallback-2d-wrap"),
-    fallbackCanvas: $("process-canvas"),
-    calloutContainer: $("twin-callouts"),
-    onPick: (meta) => {
-      scienceDrawer.open({
-        tab: meta.family ? "substances" : "citations",
-        family: meta.family || null,
-        topic: meta.topic || null,
-        pickLabel: meta.label || null,
-      });
-    },
-  });
-
   bindSliders();
   bindTwinControls();
   modeBanner.setMode("EXPLORATION");
-  applyPreset("epdm_40mm_1k");
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("renderer") === "2d") {
+    switchTab("lab");
+  } else {
+    shopfloor.init();
+  }
 
   // Tab switching
   document.querySelectorAll(".tab").forEach((btn) => {

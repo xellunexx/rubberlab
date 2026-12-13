@@ -29,7 +29,8 @@
     </div>
 
     <nav class="tabs" role="tablist" aria-label="Основна навигация">
-      <button class="tab active" data-tab="lab" role="tab" aria-selected="true" data-i18n="tab_lab">Интерактивна лаборатория</button>
+      <button class="tab active" data-tab="shopfloor" role="tab" aria-selected="true" data-i18n="tab_shopfloor">Цех / Смесител</button>
+      <button class="tab" data-tab="lab" role="tab" aria-selected="false" data-i18n="tab_lab">Научна лаборатория</button>
       <button class="tab" data-tab="calibration" role="tab" aria-selected="false" data-i18n="tab_calibration">Калибрация (Lab)</button>
       <button class="tab" data-tab="formulations" role="tab" aria-selected="false" data-i18n="tab_formulations">Рецептури</button>
       <button class="tab" data-tab="registry" role="tab" aria-selected="false" data-i18n="tab_registry">Регистър и проследимост</button>
@@ -52,8 +53,186 @@
   <div id="toast" class="toast hidden" role="alert"></div>
 
   <main class="main">
-    <!-- TAB 1: INTERACTIVE LAB (DEFAULT STARTUP IN EXPLORATION MODE) -->
-    <section id="tab-lab" class="tab-panel active">
+    <!-- TAB 1: SHOP-FLOOR MIXER / PRESS WORKBENCH & REAL SAPROMAT (DEFAULT ON /) -->
+    <section id="tab-shopfloor" class="tab-panel active">
+      <div class="card sf-top-bar">
+        <div class="sf-top-head">
+          <div>
+            <h1 class="section-title">Цех — Смесител, Преса и Реален Сапромат</h1>
+            <p class="muted">Изберете продукт от производството, въведете килограми и литри в смесителя и вижте веднага готовността на пресата (14 / 17 / 18 мин) и реалните показатели по Сапромат.</p>
+          </div>
+          <div class="sf-top-actions">
+            <span id="sf-status-pill" class="db-pill mono">Сапромат: —</span>
+            <button id="btn-sf-optimize" class="btn btn-primary btn-sm" type="button">Намери перфектната рецепта</button>
+            <button id="btn-sf-to-lab" class="btn btn-outline btn-sm" type="button">Отвори в Научна лаборатория -&gt;</button>
+          </div>
+        </div>
+        <div id="sf-profiles-grid" class="sf-profiles-grid"></div>
+        <div id="sf-opt-banner" class="sf-opt-banner hidden"></div>
+      </div>
+
+      <div class="sf-main-grid">
+        <!-- COLUMN 1: MIXER (kg / L + Live SVG Drum) -->
+        <div class="card sf-mixer-col">
+          <div class="card-head">
+            <h2>1. Смесител (кг и литри)</h2>
+            <span id="sf-mixer-status" class="sf-pill sf-pill-good">Добре обмокрена смес</span>
+          </div>
+
+          <div class="sf-drum-box">
+            <svg id="sf-mixer-svg" class="sf-mixer-svg" viewBox="0 0 300 170" role="img" aria-label="Визуален смесител"></svg>
+            <div class="sf-potlife-wrap">
+              <div class="sf-potlife-head">
+                <span class="muted">Работно време на сместа</span>
+                <strong id="sf-potlife-text" class="mono">— мин</strong>
+              </div>
+              <div class="sf-potlife-track">
+                <div id="sf-potlife-bar" class="sf-potlife-fill fill-good" style="width:60%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sf-form-grid">
+            <label class="sf-field">
+              <span>Гранула SBR (кг)</span>
+              <input id="sf-sbr-kg" type="number" min="0" max="500" step="1" value="68" />
+            </label>
+            <label class="sf-field">
+              <span>Гранула EPDM (кг)</span>
+              <input id="sf-epdm-kg" type="number" min="0" max="500" step="1" value="0" />
+            </label>
+            <label class="sf-field">
+              <span>Размер гранула</span>
+              <select id="sf-granule-size">
+                <option value="0.5-1.5">0.5–1.5 мм (фина)</option>
+                <option value="1.0-3.5" selected>1.0–3.5 мм (стандарт)</option>
+                <option value="2.0-5.0">2.0–5.0 мм (едра)</option>
+              </select>
+            </label>
+            <label class="sf-field">
+              <span>Биндер (литри) <small id="sf-binder-equiv" class="mono sf-equiv">= 6.82 кг</small></span>
+              <input id="sf-binder-l" type="number" min="0.5" max="100" step="0.1" value="6.2" />
+            </label>
+            <label class="sf-field">
+              <span>Тип биндер</span>
+              <select id="sf-binder-type">
+                <option value="2K" selected>2K (горещо пресоване)</option>
+                <option value="1K">1K (влага / класически)</option>
+              </select>
+            </label>
+            <label class="sf-field">
+              <span>Пигмент (кг)</span>
+              <input id="sf-pigment-kg" type="number" min="0" max="50" step="0.1" value="1.8" />
+            </label>
+            <label class="sf-field">
+              <span>Пълнител (кг)</span>
+              <input id="sf-filler-kg" type="number" min="0" max="100" step="0.5" value="0" />
+            </label>
+            <label class="sf-field">
+              <span>Зала (°C) / Бъркане (мин)</span>
+              <div class="sf-inline-2">
+                <input id="sf-ambient-c" type="number" min="5" max="45" step="1" value="22" aria-label="Температура в залата" />
+                <input id="sf-mix-min" type="number" min="1" max="20" step="0.5" value="4" aria-label="Време на бъркане" />
+              </div>
+            </label>
+          </div>
+
+          <div class="sf-sub-row">
+            <span class="sf-sub-label">Цвят на пигмента:</span>
+            <div id="sf-color-swatches" class="sf-swatches"></div>
+          </div>
+
+          <div class="sf-sub-row">
+            <span class="sf-sub-label">Влага на материала:</span>
+            <div id="sf-moisture-group" class="sf-moist-group">
+              <button type="button" class="sf-moist-btn active" data-moist="dry">Сух (0.15%)</button>
+              <button type="button" class="sf-moist-btn" data-moist="damp">Леко влажен (0.45%)</button>
+              <button type="button" class="sf-moist-btn" data-moist="wet">Мокър чувал (1.10%)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- COLUMN 2: PRESS + 3-WAY COMPARISON + REAL SAPROMAT -->
+        <div class="sf-right-col">
+          <!-- Press Controls & 3-Way Comparison -->
+          <div class="card">
+            <div class="card-head">
+              <h2>2. Преса &amp; Сравнение на времето за печене</h2>
+              <span id="sf-demold-badge" class="sf-pill sf-pill-good">Преса: —</span>
+            </div>
+
+            <div class="sf-press-bar">
+              <label class="sf-field">
+                <span>Температура преса (°C)</span>
+                <input id="sf-press-temp" type="number" min="40" max="190" step="1" value="130" />
+              </label>
+              <label class="sf-field">
+                <span>Налягане (bar)</span>
+                <input id="sf-press-bar" type="number" min="50" max="320" step="5" value="150" />
+              </label>
+              <label class="sf-field">
+                <span>Основно време (мин)</span>
+                <input id="sf-press-time" type="number" min="4" max="60" step="1" value="17" />
+              </label>
+              <label class="sf-field">
+                <span>Калъп L × W × H (мм)</span>
+                <div class="sf-inline-3">
+                  <input id="sf-mold-l" type="number" min="100" max="2000" step="10" value="500" aria-label="Дължина калъп мм" />
+                  <input id="sf-mold-w" type="number" min="100" max="2000" step="10" value="500" aria-label="Ширина калъп мм" />
+                  <input id="sf-mold-h" type="number" min="10" max="150" step="1" value="45" aria-label="Дебелина мм" />
+                </div>
+              </label>
+            </div>
+
+            <div class="sf-cmp-toolbar">
+              <span class="muted">Сравни 3 времена на печене (мин):</span>
+              <div class="sf-cmp-inputs">
+                <input id="sf-cmp-t1" type="number" min="4" max="60" step="1" value="14" aria-label="Сравнение T1 мин" />
+                <input id="sf-cmp-t2" type="number" min="4" max="60" step="1" value="17" aria-label="Сравнение T2 мин" />
+                <input id="sf-cmp-t3" type="number" min="4" max="60" step="1" value="18" aria-label="Сравнение T3 мин" />
+              </div>
+            </div>
+
+            <div id="sf-compare-grid" class="sf-compare-grid"></div>
+          </div>
+
+          <!-- Real Sapromat & Production Calculator -->
+          <div class="card">
+            <div class="card-head">
+              <h2>3. Реален Сапромат — Механични показатели</h2>
+              <div class="sf-sap-badges">
+                <span id="sf-raveling-badge" class="sf-pill sf-pill-good">Риск от ронене: —</span>
+                <span class="db-pill mono">Оценка: <strong id="sf-sapromat-score">—</strong></span>
+              </div>
+            </div>
+
+            <div id="sf-sapromat-grid" class="sf-sapromat-grid"></div>
+
+            <div id="sf-prod-strip" class="sf-prod-strip">
+              <div class="sf-prod-cell">
+                <span class="muted">Брой плочи от бъркалка</span>
+                <strong id="sf-prod-pieces" class="mono">—</strong>
+              </div>
+              <div class="sf-prod-cell">
+                <span class="muted">Тегло на 1 изделие</span>
+                <strong id="sf-prod-weight" class="mono">—</strong>
+              </div>
+              <div class="sf-prod-cell">
+                <span class="muted">Плътност &amp; порьозност</span>
+                <strong id="sf-prod-density" class="mono">—</strong>
+              </div>
+              <div class="sf-prod-cell">
+                <span class="muted">Себестойност материали</span>
+                <strong id="sf-prod-cost" class="mono">—</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: INTERACTIVE SCIENTIFIC LAB (3D TWIN + WHAT-IF + PROTOCOL) -->
+    <section id="tab-lab" class="tab-panel">
       <!-- 4 Instant Bulgarian Lab Presets -->
       <div class="presets-bar card">
         <div class="presets-head">

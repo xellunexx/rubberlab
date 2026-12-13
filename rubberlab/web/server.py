@@ -18,6 +18,7 @@ from rubberlab.domain.errors import RubberlabError
 from rubberlab.domain.units import NON_RUBBER_FAMILIES, RUBBER_FAMILIES, canonical_decimal_str
 from rubberlab.engines import calibration as cal_engine
 from rubberlab.engines import orchestrator as sim_orchestrator
+from rubberlab.engines import sapromat as sapromat_engine
 from rubberlab.science.compatibility import evaluate_compatibility
 from rubberlab.store import sqlite_store
 
@@ -692,6 +693,23 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
                     domain, query_pt, base_status=base_status
                 )
                 self._send_json(HTTPStatus.OK, {"ok": True, "evaluation": evaluation})
+                return
+
+            if method == "GET" and subpath == "/shopfloor/profiles":
+                result = sapromat_engine.list_shopfloor_profiles()
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/shopfloor/simulate":
+                body = self._read_json_body()
+                result = sapromat_engine.simulate_shopfloor(body)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/shopfloor/optimize":
+                body = self._read_json_body()
+                result = sapromat_engine.optimize_shopfloor_formula(body)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
                 return
 
             if method == "GET" and subpath == "/verify-documents":
