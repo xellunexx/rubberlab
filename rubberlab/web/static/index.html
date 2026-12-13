@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RUBBERLAB — Интерактивна лаборатория за каучук и PU рецептури</title>
+  <title>RUBBERLAB — 3D Цифров Близнак и Лаборатория за Каучук и PU</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body data-mode="EXPLORATION" data-lang="bg">
@@ -58,9 +58,10 @@
         <div class="presets-head">
           <div>
             <h1 class="section-title" data-i18n="presets_title">Бързи лабораторни пресети (готови за тест)</h1>
-            <p class="muted" data-i18n="presets_sub">Изберете сценарий и плъзнете параметрите по-долу — промените в работния прозорец, гелирането и CO2 риска се обновяват мигновено.</p>
+            <p class="muted" data-i18n="presets_sub">Изберете сценарий и плъзнете параметрите по-долу — 3D близнакът, графиките, работният прозорец и CO2 рискът се обновяват в реално време.</p>
           </div>
           <div class="presets-meta">
+            <span id="sim-status-pill" class="db-pill mono">солвър: готов</span>
             <span id="db-pill" class="db-pill mono">база: —</span>
             <button id="btn-reset-baseline" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_reset_base">Върни към базата</button>
           </div>
@@ -101,25 +102,25 @@
         </div>
       </div>
 
-      <!-- Engineering Mode Fail-Closed Notice (Visible when in ENGINEERING mode) -->
+      <!-- Engineering Mode Fail-Closed Notice -->
       <div id="eng-gate-notice" class="alert-banner alert-engineering hidden">
         <strong data-i18n="eng_notice_title">ИНЖЕНЕРЕН РЕЖИМ (FAIL-CLOSED):</strong>
         <span data-i18n="eng_notice_body">Прогнозите без измерени TDS/SDS/CoA данни за конкретната партида са блокирани за производство (PRODUCTION: BLOCKED). Илюстративните плъзгачи остават маркирани като ИЛЮСТРАТИВНО.</span>
       </div>
 
-      <!-- Main Lab Grid: Left = What-If Sliders, Right = 5-Block Bulgarian Lab Forecast Protocol -->
+      <!-- Main Lab Grid: Left = What-If Sliders, Right = Delta + 3D Twin + Charts + 5-Block Protocol -->
       <div class="lab-grid">
         <!-- LEFT: WHAT-IF SLIDERS -->
         <aside class="card whatif-panel">
           <div class="card-head">
             <h2 data-i18n="whatif_title">Какво ще стане, ако...?</h2>
-            <span class="ep-badge ep-illustrative" id="whatif-tag">ИЛЮСТРАТИВНО</span>
+            <span class="ep-badge ep-illustrative" id="whatif-tag" data-dynamic-epistemic="1">ИЛЮСТРАТИВНО</span>
           </div>
 
           <div class="slider-list">
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-platen-temp" data-i18n="sl_platen_temp">Температура на плочата / матрицата</label>
+                <label for="sl-platen-temp">Температура на плочата / матрицата</label>
                 <span class="mono val-chip"><span id="val-platen-temp">60</span> °C</span>
               </div>
               <input id="sl-platen-temp" type="range" min="20" max="160" step="1" value="60" />
@@ -127,7 +128,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-mix-temp" data-i18n="sl_mix_temp">Начална температура на сместа</label>
+                <label for="sl-mix-temp">Начална температура на сместа</label>
                 <span class="mono val-chip"><span id="val-mix-temp">22</span> °C</span>
               </div>
               <input id="sl-mix-temp" type="range" min="10" max="45" step="1" value="22" />
@@ -135,7 +136,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-press-time" data-i18n="sl_press_time">Време на пресоване</label>
+                <label for="sl-press-time">Време на пресоване</label>
                 <span class="mono val-chip"><span id="val-press-time">18</span> мин</span>
               </div>
               <input id="sl-press-time" type="range" min="3" max="45" step="1" value="18" />
@@ -143,7 +144,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-hyd-pressure" data-i18n="sl_hyd_pressure">Хидравлично налягане (цилиндър)</label>
+                <label for="sl-hyd-pressure">Хидравлично налягане (цилиндър)</label>
                 <span class="mono val-chip"><span id="val-hyd-pressure">120</span> bar</span>
               </div>
               <input id="sl-hyd-pressure" type="range" min="40" max="220" step="5" value="120" />
@@ -151,7 +152,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-pu-pct" data-i18n="sl_pu_pct">Съдържание на PU смола (% от каучука)</label>
+                <label for="sl-pu-pct">Съдържание на PU смола (% от каучука)</label>
                 <span class="mono val-chip"><span id="val-pu-pct">10.0</span> %</span>
               </div>
               <input id="sl-pu-pct" type="range" min="4" max="20" step="0.5" value="10" />
@@ -159,7 +160,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-epdm-share" data-i18n="sl_epdm_share">Съотношение EPDM : SBR</label>
+                <label for="sl-epdm-share">Съотношение EPDM : SBR</label>
                 <span class="mono val-chip"><span id="val-epdm-share">100</span>% / <span id="val-sbr-share">0</span>%</span>
               </div>
               <input id="sl-epdm-share" type="range" min="0" max="100" step="5" value="100" />
@@ -167,7 +168,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-viscosity" data-i18n="sl_viscosity">Начален вискозитет на смолата</label>
+                <label for="sl-viscosity">Начален вискозитет на смолата</label>
                 <span class="mono val-chip"><span id="val-viscosity">1800</span> mPa·s</span>
               </div>
               <input id="sl-viscosity" type="range" min="500" max="6000" step="100" value="1800" />
@@ -175,7 +176,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-moisture" data-i18n="sl_moisture">Влажност на гранулата (% H2O)</label>
+                <label for="sl-moisture">Влажност на гранулата (% H2O)</label>
                 <span class="mono val-chip"><span id="val-moisture">0.35</span> %</span>
               </div>
               <input id="sl-moisture" type="range" min="0.05" max="2.00" step="0.05" value="0.35" />
@@ -183,7 +184,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-thickness" data-i18n="sl_thickness">Дебелина на плочата</label>
+                <label for="sl-thickness">Дебелина на плочата</label>
                 <span class="mono val-chip"><span id="val-thickness">40</span> mm</span>
               </div>
               <input id="sl-thickness" type="range" min="10" max="80" step="2" value="40" />
@@ -191,7 +192,7 @@
 
             <div class="slider-item">
               <div class="slider-label">
-                <label for="sl-rpm" data-i18n="sl_rpm">Смесване (миксер)</label>
+                <label for="sl-rpm">Смесване (миксер)</label>
                 <span class="mono val-chip"><span id="val-rpm">55</span> RPM</span>
               </div>
               <input id="sl-rpm" type="range" min="20" max="120" step="5" value="55" />
@@ -199,7 +200,7 @@
           </div>
 
           <div class="binder-type-box">
-            <label for="sel-binder-type" data-i18n="lbl_binder_sys">Тип свързваща система</label>
+            <label for="sel-binder-type">Тип свързваща система</label>
             <select id="sel-binder-type" class="select">
               <option value="PU_1K_MOISTURE">1K PU (влаговтвърдяваща)</option>
               <option value="PU_2K_NCO_OH">2K PU (NCO : OH реактивна)</option>
@@ -208,40 +209,114 @@
           </div>
         </aside>
 
-        <!-- RIGHT: 5-BLOCK BULGARIAN LAB FORECAST PROTOCOL -->
+        <!-- RIGHT: DELTA + 3D TWIN + LINKED SVG CHARTS + 5-BLOCK LAB PROTOCOL -->
         <div class="protocol-stack">
           <!-- DELTA STRIP: БАЗА vs ПРОМЯНА -->
           <div class="card delta-strip">
             <div class="card-head">
               <h2 data-i18n="delta_title">База vs Промяна (моментен ефект)</h2>
-              <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО · &lt;150ms</span>
+              <span class="ep-badge ep-illustrative" data-dynamic-epistemic="1">ИЛЮСТРАТИВНО</span>
             </div>
             <div class="delta-grid" id="delta-grid">
               <div class="delta-cell">
                 <div class="delta-label">Работен прозорец</div>
                 <div class="delta-val mono" id="d-potlife">—</div>
-                <div class="delta-diff mono" id="d-potlife-diff">База</div>
+                <div class="delta-diff mono" id="d-potlife-diff">База (0)</div>
               </div>
               <div class="delta-cell">
                 <div class="delta-label">Гелиране t_gel</div>
                 <div class="delta-val mono" id="d-tgel">—</div>
-                <div class="delta-diff mono" id="d-tgel-diff">База</div>
+                <div class="delta-diff mono" id="d-tgel-diff">База (0)</div>
               </div>
               <div class="delta-cell">
                 <div class="delta-label">Ядро втвърдяване</div>
                 <div class="delta-val mono" id="d-core-cure">—</div>
-                <div class="delta-diff mono" id="d-core-cure-diff">База</div>
+                <div class="delta-diff mono" id="d-core-cure-diff">База (0)</div>
               </div>
               <div class="delta-cell">
                 <div class="delta-label">Филм смола</div>
                 <div class="delta-val mono" id="d-film">—</div>
-                <div class="delta-diff mono" id="d-film-diff">База</div>
+                <div class="delta-diff mono" id="d-film-diff">База (0)</div>
               </div>
               <div class="delta-cell">
                 <div class="delta-label">Риск CO2 мехури</div>
                 <div class="delta-val mono" id="d-co2">—</div>
                 <div class="delta-diff mono" id="d-co2-diff">База</div>
               </div>
+            </div>
+          </div>
+
+          <!-- 4-STATION INTERACTIVE 3D DIGITAL TWIN (THREE.JS ESM + CANVAS2D FALLBACK) -->
+          <div class="card twin-card">
+            <div class="card-head">
+              <h2 data-i18n="blk3_title">Интерактивен 3D Цифров Близнак (4 станции · Three.js)</h2>
+              <div class="twin-head-right">
+                <span class="ep-badge ep-illustrative" data-dynamic-epistemic="1">ИЛЮСТРАТИВНО</span>
+                <button class="ep-badge ep-calculated clickable-badge" type="button" data-open-science="THERMAL_PRESS">DOI Източници</button>
+              </div>
+            </div>
+
+            <div class="twin-toolbar">
+              <div class="station-tabs" role="tablist" aria-label="3D Станции">
+                <button class="station-btn active" data-station="mixer" type="button">01 Миксер</button>
+                <button class="station-btn" data-station="coating" type="button">02 Микроскоп (Омокряне)</button>
+                <button class="station-btn" data-station="press" type="button">03 Нагрявана преса</button>
+                <button class="station-btn" data-station="specimen" type="button">04 Готова плоча (QC)</button>
+              </div>
+              <div class="camera-presets" role="group" aria-label="Камера пресети">
+                <button class="cam-btn" data-cam="overview" type="button">Overview</button>
+                <button class="cam-btn" data-cam="cutaway" type="button">Cutaway</button>
+                <button class="cam-btn" data-cam="microscope" type="button">Microscope</button>
+                <button class="cam-btn" data-cam="thermal" type="button">Thermal</button>
+                <button class="cam-btn" data-cam="reset" type="button">Reset View</button>
+              </div>
+            </div>
+
+            <div class="twin-stage">
+              <div id="twin-viewport" class="twin-viewport" aria-label="3D Digital Twin WebGL Viewport"></div>
+              <div id="fallback-2d-wrap" class="canvas-wrap hidden">
+                <canvas id="process-canvas" width="900" height="250"></canvas>
+              </div>
+              <div id="twin-callouts" class="twin-callouts" aria-live="polite"></div>
+            </div>
+
+            <div class="twin-controls-bar">
+              <div class="twin-slider-grp">
+                <label for="sl-cutaway">Разрез (Cutaway): <span id="val-cutaway" class="mono">42%</span></label>
+                <input id="sl-cutaway" type="range" min="0" max="100" step="2" value="42" />
+              </div>
+              <div class="twin-slider-grp">
+                <label for="sl-time-scrub">Време на цикъла (Scrubber): <span id="val-time-scrub" class="mono">100%</span></label>
+                <input id="sl-time-scrub" type="range" min="0" max="100" step="2" value="100" />
+              </div>
+              <div class="family-legend" aria-label="Легенда на материалите (кликнете за PubChem)">
+                <button class="fam-chip" type="button" data-open-science="EPDM"><span class="swatch" style="background:#38bdf8"></span>EPDM</button>
+                <button class="fam-chip" type="button" data-open-science="SBR"><span class="swatch" style="background:#818cf8"></span>SBR</button>
+                <button class="fam-chip" type="button" data-open-science="RECYCLED_RUBBER"><span class="swatch" style="background:#10b981"></span>Рециклат</button>
+                <button class="fam-chip" type="button" data-open-science="PU_BINDER"><span class="swatch" style="background:#f59e0b"></span>PU смола</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- LINKED REAL-TIME 2D ENGINEERING CHARTS (PURE SVG) -->
+          <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="blk_charts_title">Свързани инженерни графики (Втвърдяване · Термичен профил · Покритие и CO2)</h2>
+              <span class="ep-badge ep-simulated">SVG · LIVE SOLVER</span>
+            </div>
+            <div class="charts-grid">
+              <div class="chart-box">
+                <div class="chart-title">Втвърдяване α(t) и вискозитет log η(t) (с ghost база)</div>
+                <svg id="chart-cure-svg" class="eng-svg" role="img" aria-label="Графика втвърдяване и вискозитет"></svg>
+              </div>
+              <div class="chart-box">
+                <div class="chart-title">6-слойна термична история T(t) (Плоча → Матрица → Повърхност → Ядро)</div>
+                <svg id="chart-thermal-svg" class="eng-svg" role="img" aria-label="6-слойна термична история"></svg>
+              </div>
+            </div>
+            <div class="chart-box" style="margin-top:10px;">
+              <div class="chart-title">Покритие h_mean ± σ_h · Запълване на порите · CO2 Газ/Смола Γ_CO2</div>
+              <svg id="chart-coating-svg" class="eng-svg eng-svg-sm" role="img" aria-label="Покритие и CO2 риск"></svg>
             </div>
           </div>
 
@@ -258,7 +333,7 @@
           <div class="card">
             <div class="card-head">
               <h2>2. <span data-i18n="blk2_title">Кога и как протича реакцията</span></h2>
-              <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО</span>
+              <span class="ep-badge ep-illustrative" data-dynamic-epistemic="1">ИЛЮСТРАТИВНО</span>
             </div>
             <div id="reaction-timeline" class="timeline-track"></div>
             <div id="core-lag-note" class="lag-note muted"></div>
@@ -268,8 +343,8 @@
           <div class="kpi-4-grid">
             <div class="kpi-card">
               <div class="kpi-head">
-                <span class="kpi-label">Температури (5 слоя)</span>
-                <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО</span>
+                <span class="kpi-label">Температури (6 слоя)</span>
+                <span class="ep-badge ep-illustrative" data-dynamic-epistemic="1">ИЛЮСТРАТИВНО</span>
               </div>
               <div class="kpi-main mono" id="kpi-temps-main">—</div>
               <div class="kpi-sub mono" id="kpi-temps-sub">Плоча · Матрица · Повърхност · Ядро</div>
@@ -285,7 +360,7 @@
             <div class="kpi-card">
               <div class="kpi-head">
                 <span class="kpi-label">Вискозитет и прозорец</span>
-                <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО</span>
+                <span class="ep-badge ep-illustrative" data-dynamic-epistemic="1">ИЛЮСТРАТИВНО</span>
               </div>
               <div class="kpi-main mono" id="kpi-visc-main">—</div>
               <div class="kpi-sub mono" id="kpi-visc-sub">Начален → при пресоване</div>
@@ -300,21 +375,10 @@
             </div>
           </div>
 
-          <!-- BLOCK 4: 2D INTERACTIVE CANVAS -->
+          <!-- BLOCK 4: УМНИ ПРЕДУПРЕЖДЕНИЯ НА БЪЛГАРСКИ -->
           <div class="card">
             <div class="card-head">
-              <h2>3. <span data-i18n="blk3_title">Интерактивна 2D схема: Смесване → Пресоване → Ядро на плочата</span></h2>
-              <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО · 2D CANVAS</span>
-            </div>
-            <div class="canvas-wrap">
-              <canvas id="process-canvas" width="900" height="250"></canvas>
-            </div>
-          </div>
-
-          <!-- BLOCK 5: УМНИ ПРЕДУПРЕЖДЕНИЯ НА БЪЛГАРСКИ -->
-          <div class="card">
-            <div class="card-head">
-              <h2>4. <span data-i18n="blk4_title">Умни предупреждения и безопасност (GHS / CO2 / Ядро)</span></h2>
+              <h2>3. <span data-i18n="blk4_title">Умни предупреждения и безопасност (GHS / CO2 / Ядро)</span></h2>
               <button class="ep-badge ep-calculated clickable-badge" type="button" data-open-science="PU_BINDER">ИЗЧИСЛЕНО · PubChem GHS</button>
             </div>
             <div id="smart-alerts" class="alerts-list"></div>
@@ -453,6 +517,7 @@
       </div>
       <button id="btn-close-drawer" class="btn btn-ghost" type="button">✕ Затвори</button>
     </div>
+    <div id="drawer-filter-banner" class="drawer-filter-banner hidden"></div>
     <div class="drawer-tabs">
       <button class="drawer-tab active" data-drawer-tab="substances" type="button">PubChem Вещества (<span id="pubchem-count">16</span>)</button>
       <button class="drawer-tab" data-drawer-tab="citations" type="button">OpenAlex Статии (<span id="openalex-count">23</span>)</button>
@@ -462,6 +527,6 @@
   </aside>
 
   <script src="/static/process2d.js"></script>
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>
