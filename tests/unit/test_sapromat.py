@@ -6,7 +6,9 @@ import unittest
 
 from rubberlab.domain.errors import RubberlabError
 from rubberlab.engines.sapromat import (
+    CEMILUSTA_PRESSES,
     PROFILES,
+    compute_press_machine_check,
     list_shopfloor_profiles,
     optimize_shopfloor_formula,
     simulate_shopfloor,
@@ -242,6 +244,56 @@ class TestSapromatEngine(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 t.join(timeout=3)
+
+    def test_all_nine_cemilusta_presses_and_physical_coupling(self) -> None:
+        expected_presses = {
+            "ssp_125_t",
+            "ssp_180_t",
+            "formmatic_160_7",
+            "formmatic_230_10",
+            "ssp_60",
+            "ssp_80",
+            "ssp_110",
+            "ssp_140",
+            "ssp_80_prm",
+        }
+        self.assertEqual(set(CEMILUSTA_PRESSES.keys()), expected_presses)
+        listed = list_shopfloor_profiles()
+        self.assertEqual(len(listed["presses"]), 9)
+
+        # SSP-80: 2500x1300 useful fits 10x 500x500; partial 4 molds gives higher specific pressure than 10 molds
+        c4 = compute_press_machine_check("ssp_80", 500.0, 500.0, 45.0, 4, 18.0, 150.0)
+        c10 = compute_press_machine_check("ssp_80", 500.0, 500.0, 45.0, 10, 18.0, 150.0)
+        self.assertEqual(c4["max_molds_fit"], 10)
+        self.assertTrue(c4["fits_platen"])
+        self.assertGreater(c4["actual_specific_kg_cm2"], c10["actual_specific_kg_cm2"])
+        self.assertLess(c10["kwh_per_piece"], c4["kwh_per_piece"])
+
+        # SSP-125T vs SSP-80 simulation produces higher compaction & modulus at 1 mold 500x500
+        sim_80 = simulate_shopfloor(
+            {"profile_id": "slab_45_sbr", "press_machine_id": "ssp_80", "molds_per_cycle": 10, "compare_times_min": [17]}
+        )
+        sim_125 = simulate_shopfloor(
+            {"profile_id": "slab_45_sbr", "press_machine_id": "ssp_125_t", "molds_per_cycle": 1, "compare_times_min": [17]}
+        )
+        self.assertGreater(
+            sim_125["sapromat"]["rho_compacted_kg_m3"],
+            sim_80["sapromat"]["rho_compacted_kg_m3"],
+        )
+        self.assertTrue(sim_125["press_machine"]["fits_platen"])
+
+        # Oversize check: 2 molds on SSP-125T (500x500 platen) fails platen fit
+        c_over = compute_press_machine_check("ssp_125_t", 500.0, 500.0, 45.0, 2, 17.0, 150.0)
+        self.assertFalse(c_over["fits_platen"])
+        self.assertEqual(c_over["status"], "FAIL")
+
+        # Cold press SSP-80 PRM warns and stays cold (under-cured vs hot press)
+        sim_cold = simulate_shopfloor(
+            {"profile_id": "slab_45_sbr", "press_machine_id": "ssp_80_prm", "molds_per_cycle": 4, "compare_times_min": [17]}
+        )
+        self.assertFalse(sim_cold["press_machine"]["hot_press"])
+        self.assertEqual(sim_cold["press_machine"]["status"], "WARN")
+        self.assertLess(sim_cold["cure"]["alpha_core"], sim_80["cure"]["alpha_core"])
 
 
 if __name__ == "__main__":

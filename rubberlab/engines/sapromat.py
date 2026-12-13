@@ -51,6 +51,199 @@ GRANULE_D50_MM: dict[str, float] = {
     "2.0-5.0": 3.5,
 }
 
+# Real Cemilusta hydraulic hot & cold presses from online-catalog.pdf
+CEMILUSTA_PRESSES: dict[str, dict[str, Any]] = {
+    "ssp_125_t": {
+        "id": "ssp_125_t",
+        "name": "Cemilusta SSP-125 T",
+        "category": "Тестова / единична преса (500×500 мм)",
+        "platen_l_mm": 600,
+        "platen_w_mm": 600,
+        "useful_l_mm": 500,
+        "useful_w_mm": 500,
+        "tonnage_tons": 125.0,
+        "full_platen_kg_cm2": 40.0,
+        "half_platen_kg_cm2": 49.0,
+        "max_specific_kg_cm2": 49.0,
+        "pistons": "1 × Ø240 мм",
+        "opening_mm": 200,
+        "heating_type": "steel_electric",
+        "connected_kw": 12.0,
+        "kwh_per_hour": 6.5,
+        "drive_kw": 3.0,
+        "hot_press": True,
+        "notes_bg": "Стоманени плочи 600×600 (полезна площ 500×500 мм); идеална за единична плоча до 49 kg/cm².",
+    },
+    "ssp_180_t": {
+        "id": "ssp_180_t",
+        "name": "Cemilusta SSP-180 T",
+        "category": "Високонапорна тестова преса (500×500 мм)",
+        "platen_l_mm": 600,
+        "platen_w_mm": 600,
+        "useful_l_mm": 500,
+        "useful_w_mm": 500,
+        "tonnage_tons": 180.0,
+        "full_platen_kg_cm2": 75.0,
+        "half_platen_kg_cm2": 75.0,
+        "max_specific_kg_cm2": 75.0,
+        "pistons": "1 × Ø280 мм",
+        "opening_mm": 200,
+        "heating_type": "steel_electric",
+        "connected_kw": 12.0,
+        "kwh_per_hour": 6.5,
+        "drive_kw": 3.0,
+        "hot_press": True,
+        "notes_bg": "До 75 kg/cm² (~73.5 bar) за свръхплътни плочи и гумено-метални лагери.",
+    },
+    "formmatic_160_7": {
+        "id": "formmatic_160_7",
+        "name": "Cemilusta FORMMATIC 160-7",
+        "category": "Течно нагрята преса (без количка)",
+        "platen_l_mm": 2100,
+        "platen_w_mm": 950,
+        "useful_l_mm": 2100,
+        "useful_w_mm": 950,
+        "tonnage_tons": 140.0,
+        "full_platen_kg_cm2": 7.0,
+        "half_platen_kg_cm2": 7.0,
+        "max_specific_kg_cm2": 7.0,
+        "pistons": "8 × Ø100 + 2 × Ø45 мм",
+        "opening_mm": 250,
+        "heating_type": "liquid_thermal_oil",
+        "connected_kw": 18.0,
+        "kwh_per_hour": 7.2,
+        "drive_kw": 3.0,
+        "hot_press": True,
+        "notes_bg": "Течно нагряване, 7 kg/cm² равномерно по цялата плоча 2100×950 мм.",
+    },
+    "formmatic_230_10": {
+        "id": "formmatic_230_10",
+        "name": "Cemilusta FORMMATIC 230-10",
+        "category": "Течно нагрята преса с количка",
+        "platen_l_mm": 2350,
+        "platen_w_mm": 1350,
+        "useful_l_mm": 2350,
+        "useful_w_mm": 1350,
+        "tonnage_tons": 317.0,
+        "full_platen_kg_cm2": 10.0,
+        "half_platen_kg_cm2": 10.0,
+        "max_specific_kg_cm2": 10.0,
+        "pistons": "4 × Ø180 + 4 × Ø50 мм",
+        "opening_mm": 250,
+        "heating_type": "liquid_thermal_oil",
+        "connected_kw": 26.0,
+        "kwh_per_hour": 10.5,
+        "drive_kw": 4.0,
+        "hot_press": True,
+        "notes_bg": "С количка, 10 kg/cm² по площ 2350×1350 мм — идеална за серийни плочи и плътни постелки.",
+    },
+    "ssp_60": {
+        "id": "ssp_60",
+        "name": "Cemilusta SSP-60",
+        "category": "Хидравлична гореща плоча-преса (60 t)",
+        "platen_l_mm": 2200,
+        "platen_w_mm": 1100,
+        "useful_l_mm": 2200,
+        "useful_w_mm": 1100,
+        "tonnage_tons": 60.0,
+        "full_platen_kg_cm2": 2.2,
+        "half_platen_kg_cm2": 4.5,
+        "max_specific_kg_cm2": 5.5,
+        "pistons": "4 × Ø70 мм",
+        "opening_mm": 380,
+        "heating_type": "heated_platen",
+        "connected_kw": 6.0,
+        "kwh_per_hour": 2.1,
+        "drive_kw": 1.5,
+        "hot_press": True,
+        "notes_bg": "2.2 kg/cm² при 100% плоча / 4.5 kg/cm² при 50% запълване; само 2.1 kWh/ч.",
+    },
+    "ssp_80": {
+        "id": "ssp_80",
+        "name": "Cemilusta SSP-80",
+        "category": "Хидравлична гореща плоча-преса (80 t)",
+        "platen_l_mm": 2500,
+        "platen_w_mm": 1300,
+        "useful_l_mm": 2500,
+        "useful_w_mm": 1300,
+        "tonnage_tons": 80.0,
+        "full_platen_kg_cm2": 2.5,
+        "half_platen_kg_cm2": 5.0,
+        "max_specific_kg_cm2": 6.0,
+        "pistons": "6 × Ø70 мм",
+        "opening_mm": 380,
+        "heating_type": "heated_platen",
+        "connected_kw": 8.2,
+        "kwh_per_hour": 2.3,
+        "drive_kw": 1.5,
+        "hot_press": True,
+        "notes_bg": "2.5 kg/cm² при 100% / 5.0 kg/cm² при 50%; събира до 10 калъпа 500×500 мм.",
+    },
+    "ssp_110": {
+        "id": "ssp_110",
+        "name": "Cemilusta SSP-110",
+        "category": "Хидравлична гореща плоча-преса (110 t)",
+        "platen_l_mm": 3000,
+        "platen_w_mm": 1300,
+        "useful_l_mm": 3000,
+        "useful_w_mm": 1300,
+        "tonnage_tons": 110.0,
+        "full_platen_kg_cm2": 2.5,
+        "half_platen_kg_cm2": 5.0,
+        "max_specific_kg_cm2": 6.5,
+        "pistons": "8 × Ø70 мм",
+        "opening_mm": 380,
+        "heating_type": "heated_platen",
+        "connected_kw": 9.8,
+        "kwh_per_hour": 3.1,
+        "drive_kw": 1.5,
+        "hot_press": True,
+        "notes_bg": "8 бутала по 70 мм, 3000×1300 мм плоча — до 12 калъпа 500×500 мм.",
+    },
+    "ssp_140": {
+        "id": "ssp_140",
+        "name": "Cemilusta SSP-140",
+        "category": "Тежка гореща плоча-преса (140 t)",
+        "platen_l_mm": 3700,
+        "platen_w_mm": 1300,
+        "useful_l_mm": 3700,
+        "useful_w_mm": 1300,
+        "tonnage_tons": 140.0,
+        "full_platen_kg_cm2": 2.5,
+        "half_platen_kg_cm2": 5.0,
+        "max_specific_kg_cm2": 6.5,
+        "pistons": "10 × Ø70 мм",
+        "opening_mm": 380,
+        "heating_type": "heated_platen",
+        "connected_kw": 12.0,
+        "kwh_per_hour": 4.2,
+        "drive_kw": 1.5,
+        "hot_press": True,
+        "notes_bg": "10 бутала, 3700×1300 мм плоча — до 14 калъпа 500×500 мм.",
+    },
+    "ssp_80_prm": {
+        "id": "ssp_80_prm",
+        "name": "Cemilusta SSP-80 PRM (Студена)",
+        "category": "Студена тунелна преса (отвор 2000 мм)",
+        "platen_l_mm": 2200,
+        "platen_w_mm": 1100,
+        "useful_l_mm": 2200,
+        "useful_w_mm": 1100,
+        "tonnage_tons": 80.0,
+        "full_platen_kg_cm2": 3.0,
+        "half_platen_kg_cm2": 5.5,
+        "max_specific_kg_cm2": 6.0,
+        "pistons": "4 × Ø100 + 2 × Ø50 мм",
+        "opening_mm": 2000,
+        "heating_type": "cold",
+        "connected_kw": 0.0,
+        "kwh_per_hour": 1.2,
+        "drive_kw": 3.0,
+        "hot_press": False,
+        "notes_bg": "Студена преса без нагреватели (отвор 2000 мм) — за стек калъпи при стайна температура.",
+    },
+}
+
 PROFILES: dict[str, dict[str, Any]] = {
     "slab_45_sbr": {
         "id": "slab_45_sbr",
@@ -296,12 +489,150 @@ PROFILES: dict[str, dict[str, Any]] = {
 
 
 def list_shopfloor_profiles() -> dict[str, Any]:
-    """Return all 6 Innoflex / Conradi+Kaiser benchmark profiles and default pricing."""
+    """Return all 6 Innoflex / Conradi+Kaiser benchmark profiles, 9 Cemilusta presses, and defaults."""
     return {
         "profiles": list(PROFILES.values()),
+        "presses": list(CEMILUSTA_PRESSES.values()),
         "default_prices": dict(DEFAULT_PRICES),
         "moisture_presets_pct": dict(MOISTURE_PRESETS_PCT),
         "citation_dois": list(SAPROMAT_CITATIONS),
+    }
+
+
+def compute_press_machine_check(
+    press_id: str,
+    mold_l_mm: float,
+    mold_w_mm: float,
+    thickness_mm: float,
+    molds_per_cycle: int,
+    press_time_min: float,
+    requested_pressure_bar: float,
+) -> dict[str, Any]:
+    """Compute physical platen fit, specific mat pressure (kg/cm²), effective compaction bar, and kWh."""
+    pid = (press_id or "custom").strip()
+    molds = max(1, int(molds_per_cycle))
+    if pid in ("", "custom"):
+        return {
+            "machine_id": "custom",
+            "name": "Свободна настройка (ръчно)",
+            "hot_press": True,
+            "useful_l_mm": None,
+            "useful_w_mm": None,
+            "opening_mm": None,
+            "tonnage_tons": None,
+            "max_molds_fit": molds,
+            "molds_per_cycle": molds,
+            "fits_platen": True,
+            "opening_ok": True,
+            "coverage_pct": 100.0,
+            "actual_specific_kg_cm2": round(requested_pressure_bar * 0.045, 2),
+            "effective_bar": round(requested_pressure_bar, 1),
+            "kwh_per_cycle": round(6.5 * (press_time_min / 60.0), 2),
+            "kwh_per_piece": round((6.5 * (press_time_min / 60.0)) / molds, 3),
+            "status": "PASS",
+            "status_bg": "РЪЧЕН РЕЖИМ",
+            "warnings_bg": [],
+            "summary_bg": f"Ръчно зададено налягане {int(round(requested_pressure_bar))} bar.",
+        }
+
+    if pid not in CEMILUSTA_PRESSES:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"Unknown press_machine_id {pid!r}; expected 'custom' or one of {sorted(CEMILUSTA_PRESSES)}",
+        )
+
+    pr = CEMILUSTA_PRESSES[pid]
+    ul = float(pr["useful_l_mm"])
+    uw = float(pr["useful_w_mm"])
+    fit_normal = int(math.floor(ul / mold_l_mm)) * int(math.floor(uw / mold_w_mm))
+    fit_rot = int(math.floor(ul / mold_w_mm)) * int(math.floor(uw / mold_l_mm))
+    max_molds_fit = max(0, fit_normal, fit_rot)
+    fits_platen = (max_molds_fit >= 1) and (molds <= max_molds_fit)
+    opening_ok = thickness_mm <= float(pr["opening_mm"])
+
+    single_mold_area_cm2 = max(1.0, (mold_l_mm / 10.0) * (mold_w_mm / 10.0))
+    loaded_area_cm2 = molds * single_mold_area_cm2
+    platen_area_cm2 = max(1.0, (float(pr["platen_l_mm"]) / 10.0) * (float(pr["platen_w_mm"]) / 10.0))
+    coverage_pct = min(100.0, (loaded_area_cm2 / platen_area_cm2) * 100.0)
+
+    tonnage_kg = float(pr["tonnage_tons"]) * 1000.0
+    specific_raw = tonnage_kg / loaded_area_cm2
+    actual_specific_kg_cm2 = min(float(pr["max_specific_kg_cm2"]), specific_raw)
+
+    # Physical compaction equivalence from mat specific pressure (kg/cm²) -> pipeline cavity bar [75..320]
+    effective_bar = 75.0 + 245.0 * (1.0 - math.exp(-((actual_specific_kg_cm2 / 9.5) ** 0.72)))
+    effective_bar = max(65.0, min(320.0, effective_bar))
+
+    kwh_per_cycle = round(float(pr["kwh_per_hour"]) * (press_time_min / 60.0), 2)
+    kwh_per_piece = round(kwh_per_cycle / molds, 3)
+
+    warnings_bg: list[str] = []
+    status = "PASS"
+    status_bg = "МАШИНАТА ПАСВА"
+
+    if not pr["hot_press"]:
+        warnings_bg.append(
+            f"{pr['name']} е студена преса (0 kW нагревател) — смолата не може да се изпече горещо за {int(round(press_time_min))} мин."
+        )
+        status = "WARN"
+        status_bg = "СТУДЕНА ПРЕСА"
+
+    if not opening_ok:
+        warnings_bg.append(
+            f"Дебелината ({thickness_mm:.0f} мм) надвишава отвора на {pr['name']} ({pr['opening_mm']} мм)."
+        )
+        status = "FAIL"
+        status_bg = "НЕ ПОБИРА ВИСОЧИНА"
+
+    if max_molds_fit < 1:
+        warnings_bg.append(
+            f"Калъп {mold_l_mm:.0f}×{mold_w_mm:.0f} мм не се събира на полезната плоча {pr['useful_l_mm']}×{pr['useful_w_mm']} мм."
+        )
+        status = "FAIL"
+        status_bg = "НЕ СЕ СЪБИРА"
+    elif not fits_platen:
+        warnings_bg.append(
+            f"Зададени {molds} калъпа, но на {pr['name']} ({pr['useful_l_mm']}×{pr['useful_w_mm']} мм) се събират макс. {max_molds_fit} бр."
+        )
+        status = "FAIL"
+        status_bg = "ТВЪРДЕ МНОГО КАЛЪПИ"
+
+    if fits_platen and coverage_pct < 20.0 and float(pr["platen_l_mm"]) >= 1800.0:
+        warnings_bg.append(
+            f"Плочата е натоварена само на {coverage_pct:.0f}% — постави дистанционни трупчета по ъглите срещу изкривяване."
+        )
+        if status == "PASS":
+            status = "WARN"
+            status_bg = "НИСКО ЗАПЪЛВАНЕ"
+
+    summary_bg = (
+        f"{pr['name']}: {molds}/{max_molds_fit} калъпа ({coverage_pct:.0f}% плоча) · "
+        f"{actual_specific_kg_cm2:.1f} kg/cm² ({effective_bar:.0f} bar еквив.) · {kwh_per_piece:.2f} kWh/бр."
+    )
+
+    return {
+        "machine_id": pid,
+        "name": pr["name"],
+        "hot_press": bool(pr["hot_press"]),
+        "useful_l_mm": int(pr["useful_l_mm"]),
+        "useful_w_mm": int(pr["useful_w_mm"]),
+        "opening_mm": int(pr["opening_mm"]),
+        "tonnage_tons": float(pr["tonnage_tons"]),
+        "pistons": pr["pistons"],
+        "max_molds_fit": max_molds_fit,
+        "molds_per_cycle": molds,
+        "fits_platen": fits_platen,
+        "opening_ok": opening_ok,
+        "coverage_pct": round(coverage_pct, 1),
+        "actual_specific_kg_cm2": round(actual_specific_kg_cm2, 2),
+        "effective_bar": round(effective_bar, 1),
+        "kwh_per_cycle": kwh_per_cycle,
+        "kwh_per_piece": kwh_per_piece,
+        "status": status,
+        "status_bg": status_bg,
+        "warnings_bg": warnings_bg,
+        "summary_bg": summary_bg,
+        "notes_bg": pr["notes_bg"],
     }
 
 
@@ -467,8 +798,18 @@ def _parse_shopfloor_inputs(payload: dict[str, Any]) -> dict[str, Any]:
 
     mold_l_mm = _num("mold_l_mm", profile["mold_l_mm"], allow_zero=False, hi=3000.0)
     mold_w_mm = _num("mold_w_mm", profile["mold_w_mm"], allow_zero=False, hi=3000.0)
-    thickness_mm = _num("thickness_mm", profile["thickness_mm"], allow_zero=False, hi=250.0)
+    thickness_mm = _num("thickness_mm", profile["thickness_mm"], allow_zero=False, hi=650.0)
     mold_fill_factor = _num("mold_fill_factor", profile["mold_fill_factor"], allow_zero=False, hi=5.0)
+    press_machine_id = str(payload.get("press_machine_id", "custom") or "custom").strip()
+    if press_machine_id != "custom" and press_machine_id not in CEMILUSTA_PRESSES:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"Unknown press_machine_id {press_machine_id!r}; expected 'custom' or one of {sorted(CEMILUSTA_PRESSES)}",
+        )
+    raw_mpc = payload.get("molds_per_cycle")
+    molds_per_cycle = 1 if (raw_mpc is None or raw_mpc == "") else int(parse_positive_float(raw_mpc, "molds_per_cycle"))
+    if molds_per_cycle < 1 or molds_per_cycle > 64:
+        raise RubberlabError("INVALID_ARGUMENTS", f"molds_per_cycle must be in [1, 64], got {molds_per_cycle}")
 
     raw_cmp = payload.get("compare_times_min")
     if raw_cmp is None:
@@ -510,6 +851,8 @@ def _parse_shopfloor_inputs(payload: dict[str, Any]) -> dict[str, Any]:
         "mold_w_mm": mold_w_mm,
         "thickness_mm": thickness_mm,
         "mold_fill_factor": mold_fill_factor,
+        "press_machine_id": press_machine_id,
+        "molds_per_cycle": molds_per_cycle,
         "compare_times_min": compare_times,
         "prices": prices,
     }
@@ -569,6 +912,18 @@ def _evaluate_single_press_time(
     mould_area_m2 = max(0.05, (cfg["mold_l_mm"] * cfg["mold_w_mm"]) / 1e6)
     binder_system = "PU_1K_MOISTURE" if cfg["binder_type"] == "1K" else "PU_2K_NCO_OH"
 
+    machine_check = compute_press_machine_check(
+        cfg["press_machine_id"],
+        cfg["mold_l_mm"],
+        cfg["mold_w_mm"],
+        cfg["thickness_mm"],
+        cfg["molds_per_cycle"],
+        press_time_min,
+        cfg["press_pressure_bar"],
+    )
+    eff_pressure_bar = machine_check["effective_bar"] if cfg["press_machine_id"] != "custom" else cfg["press_pressure_bar"]
+    eff_press_temp_c = cfg["press_temp_c"] if machine_check["hot_press"] else cfg["ambient_temp_c"]
+
     coupled_payload = {
         "ingredients": ingredients,
         "fidelity_level": 1,
@@ -576,11 +931,11 @@ def _evaluate_single_press_time(
         "initial_mix_temp_C": cfg["ambient_temp_c"],
         "mixing_duration_s": cfg["mix_time_min"] * 60.0,
         "rpm": 45.0,
-        "heater_setpoint_C": cfg["press_temp_c"] + 4.0,
-        "platen_temp_C": cfg["press_temp_c"],
+        "heater_setpoint_C": eff_press_temp_c + 4.0,
+        "platen_temp_C": eff_press_temp_c,
         "thickness_mm": cfg["thickness_mm"],
         "press_duration_s": press_time_min * 60.0,
-        "hydraulic_pressure_bar": cfg["press_pressure_bar"],
+        "hydraulic_pressure_bar": eff_pressure_bar,
         "mould_area_eff_m2": mould_area_m2,
         "moisture_pct": cfg["moisture_pct"],
         "ambient_rh_pct": 55.0 if cfg["moisture_level"] == "dry" else (70.0 if cfg["moisture_level"] == "damp" else 85.0),
@@ -610,7 +965,7 @@ def _evaluate_single_press_time(
         alpha_core = float(cure_out.get("core_alpha_final", cure_out["final_alpha"]))
         # Hot-press moisture-assisted 1K cure progresses faster than isothermal 40C diffusion alone
         tau_1k_core = 14.5 * ((cfg["thickness_mm"] / 45.0) ** 1.15) * math.exp(
-            2600.0 * (1.0 / (cfg["press_temp_c"] + 273.15) - 1.0 / 403.15)
+            2600.0 * (1.0 / (eff_press_temp_c + 273.15) - 1.0 / 403.15)
         )
         alpha_core_hot = 1.0 - math.exp(-((press_time_min / max(2.5, tau_1k_core)) ** 2.0))
         alpha_surf_hot = 1.0 - math.exp(-((press_time_min / max(1.2, tau_1k_core * 0.42)) ** 1.6))
@@ -623,7 +978,7 @@ def _evaluate_single_press_time(
         tau_core_min = (
             9.8
             * ((cfg["thickness_mm"] / 45.0) ** 1.12)
-            * math.exp(3000.0 * (1.0 / (cfg["press_temp_c"] + 273.15) - 1.0 / 403.15))
+            * math.exp(3000.0 * (1.0 / (eff_press_temp_c + 273.15) - 1.0 / 403.15))
             * thermal_lag_factor
         )
         tau_surf_min = 4.2 * math.exp(3000.0 * (1.0 / (surf_temp_c + 273.15) - 1.0 / 403.15))
@@ -643,7 +998,7 @@ def _evaluate_single_press_time(
     rho_solid_kg_m3 = total_batch_kg / vol_solid_m3
 
     # Compaction fraction increases monotonically with hydraulic pressure & binder lubricity
-    phi_press = 0.44 + 0.45 * (1.0 - math.exp(-((cfg["press_pressure_bar"] / 205.0) ** 1.55)))
+    phi_press = 0.44 + 0.45 * (1.0 - math.exp(-((eff_pressure_bar / 205.0) ** 1.55)))
     phi_binder_bonus = min(0.04, 0.003 * binder_phr)
     void_co2 = min(0.14, 0.025 * gamma_co2)
     open_porosity = max(0.07, min(0.52, 1.0 - (phi_press + phi_binder_bonus) + void_co2))
@@ -752,7 +1107,7 @@ def _evaluate_single_press_time(
         score_sum += 100.0 if ev["status"] == "PASS" else (65.0 if ev["status"] == "WARN" else 15.0)
     sapromat_score = round(score_sum / max(1, len(targets)), 1)
 
-    verdict = _demold_verdict(alpha_core, cfg["press_temp_c"], core_temp_c)
+    verdict = _demold_verdict(alpha_core, eff_press_temp_c, core_temp_c)
 
     # Pot-life in bucket at ambient temperature (minutes)
     t_amb_k = cfg["ambient_temp_c"] + 273.15
@@ -819,7 +1174,8 @@ def _evaluate_single_press_time(
         },
         "epistemic_tag": env["epistemic_tag"],
         "calibration_status": env["calibration_status"],
-        "warnings": env["warnings"],
+        "press_machine": machine_check,
+        "warnings": list(env["warnings"]) + list(machine_check["warnings_bg"]),
         "coupled_kpi": env["outputs"]["kpi_summary"],
     }
 
@@ -923,7 +1279,10 @@ def simulate_shopfloor(payload: dict[str, Any]) -> dict[str, Any]:
             "mold_w_mm": cfg["mold_w_mm"],
             "thickness_mm": cfg["thickness_mm"],
             "mold_fill_factor": cfg["mold_fill_factor"],
+            "press_machine_id": cfg["press_machine_id"],
+            "molds_per_cycle": cfg["molds_per_cycle"],
         },
+        "press_machine": primary["press_machine"],
         "recipe_breakdown": recipe_breakdown,
         "sapromat": primary["sapromat"],
         "evaluations": primary["evaluations"],
@@ -944,8 +1303,20 @@ def optimize_shopfloor_formula(payload: dict[str, Any]) -> dict[str, Any]:
     adapter = CoupledProcessPipelineAdapter()
 
     rubber_kg = cfg["granule_sbr_kg"] + cfg["granule_epdm_kg"]
-    binder_ratios_pct = [8.0, 10.0, 12.0, 13.8]
-    pressures_bar = [145.0, 185.0, 235.0]
+    binder_ratios_pct = [8.5, 10.5, 13.0]
+    if cfg["press_machine_id"] != "custom":
+        pm_opt = compute_press_machine_check(
+            cfg["press_machine_id"],
+            cfg["mold_l_mm"],
+            cfg["mold_w_mm"],
+            cfg["thickness_mm"],
+            cfg["molds_per_cycle"],
+            cfg["press_time_min"],
+            cfg["press_pressure_bar"],
+        )
+        pressures_bar = [pm_opt["effective_bar"]]
+    else:
+        pressures_bar = [155.0, 225.0]
     times_min = [14.0, 18.0, 22.0]
 
     candidates: list[dict[str, Any]] = []
@@ -982,8 +1353,10 @@ def optimize_shopfloor_formula(payload: dict[str, Any]) -> dict[str, Any]:
                             "binder_phr": b_pct,
                             "binder_type": cfg["binder_type"],
                             "press_temp_c": cfg["press_temp_c"],
-                            "press_pressure_bar": p_bar,
+                            "press_pressure_bar": ev["press_machine"]["effective_bar"] if cfg["press_machine_id"] != "custom" else p_bar,
                             "press_time_min": t_min,
+                            "press_machine_id": cfg["press_machine_id"],
+                            "molds_per_cycle": cfg["molds_per_cycle"],
                         },
                         "evaluation": ev["evaluations"],
                         "sapromat": ev["sapromat"],

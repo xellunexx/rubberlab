@@ -161,6 +161,27 @@
               <span id="sf-demold-badge" class="sf-pill sf-pill-good">Преса: —</span>
             </div>
 
+            <div class="sf-machine-bar">
+              <label class="sf-field">
+                <span>Преса Cemilusta (каталог)</span>
+                <select id="sf-press-machine">
+                  <option value="custom" selected>Свободна настройка (ръчно bar)</option>
+                </select>
+              </label>
+              <label class="sf-field">
+                <span>Калъпи / цикъл (бр.)</span>
+                <input id="sf-molds-cycle" type="number" min="1" max="64" step="1" value="1" />
+              </label>
+              <div id="sf-machine-strip" class="sf-machine-strip sf-tone-good">
+                <div class="sf-machine-head">
+                  <strong id="sf-machine-summary">Ръчна настройка на налягането</strong>
+                  <span id="sf-machine-badge" class="sf-pill sf-pill-ok">РЪЧЕН РЕЖИМ</span>
+                </div>
+                <div id="sf-machine-meta" class="muted mono sf-machine-meta"></div>
+                <div id="sf-machine-warn" class="sf-machine-warn hidden"></div>
+              </div>
+            </div>
+
             <div class="sf-press-bar">
               <label class="sf-field">
                 <span>Температура преса (°C)</span>

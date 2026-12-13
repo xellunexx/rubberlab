@@ -41,6 +41,8 @@ export class ShopfloorWorkbench {
     this.onOpenInLab = onOpenInLab;
     this.profiles = [];
     this.profileMap = {};
+    this.presses = [];
+    this.pressMap = {};
     this.activeProfileId = "slab_45_sbr";
     this.state = {
       profile_id: "slab_45_sbr",
@@ -63,6 +65,8 @@ export class ShopfloorWorkbench {
       mold_w_mm: 500.0,
       thickness_mm: 45.0,
       mold_fill_factor: 1.0,
+      press_machine_id: "custom",
+      molds_per_cycle: 1,
       compare_times_min: [14, 17, 18],
     };
     this.lastResult = null;
@@ -78,6 +82,9 @@ export class ShopfloorWorkbench {
       const data = await this.api("/api/v1/shopfloor/profiles");
       this.profiles = data.profiles || [];
       this.profileMap = Object.fromEntries(this.profiles.map((p) => [p.id, p]));
+      this.presses = data.presses || [];
+      this.pressMap = Object.fromEntries(this.presses.map((pr) => [pr.id, pr]));
+      this.renderPressOptions();
       this.renderProfiles();
       if (this.profileMap[this.activeProfileId]) {
         this.applyProfile(this.activeProfileId, { runNow: true });
@@ -87,6 +94,18 @@ export class ShopfloorWorkbench {
     } catch (err) {
       this.showToast(`Грешка при зареждане на профилите: ${err.message}`);
     }
+  }
+
+  renderPressOptions() {
+    const sel = document.getElementById("sf-press-machine");
+    if (!sel) return;
+    const opts = ['<option value="custom">Свободна настройка (ръчно bar)</option>'];
+    for (const pr of this.presses) {
+      const tag = pr.hot_press ? `${Math.round(pr.tonnage_tons)}t · макс ${pr.max_specific_kg_cm2} kg/cm²` : `СТУДЕНА · ${Math.round(pr.tonnage_tons)}t`;
+      opts.push(`<option value="${esc(pr.id)}">${esc(pr.name)} (${esc(pr.useful_l_mm)}×${esc(pr.useful_w_mm)}, ${esc(tag)})</option>`);
+    }
+    sel.innerHTML = opts.join("");
+    sel.value = this.state.press_machine_id || "custom";
   }
 
   renderProfiles() {
@@ -196,6 +215,8 @@ export class ShopfloorWorkbench {
     setVal("sf-mold-l", this.state.mold_l_mm);
     setVal("sf-mold-w", this.state.mold_w_mm);
     setVal("sf-mold-h", this.state.thickness_mm);
+    setVal("sf-press-machine", this.state.press_machine_id || "custom");
+    setVal("sf-molds-cycle", this.state.molds_per_cycle || 1);
     setVal("sf-cmp-t1", this.state.compare_times_min[0] ?? 14);
     setVal("sf-cmp-t2", this.state.compare_times_min[1] ?? 17);
     setVal("sf-cmp-t3", this.state.compare_times_min[2] ?? 18);
@@ -240,6 +261,7 @@ export class ShopfloorWorkbench {
       ["sf-mold-l", "mold_l_mm"],
       ["sf-mold-w", "mold_w_mm"],
       ["sf-mold-h", "thickness_mm"],
+      ["sf-molds-cycle", "molds_per_cycle"],
     ];
 
     for (const [id, key] of numFields) {
@@ -248,10 +270,18 @@ export class ShopfloorWorkbench {
       el.addEventListener("input", () => {
         const val = parseFloat(el.value);
         if (!Number.isNaN(val)) {
-          this.state[key] = val;
+          this.state[key] = key === "molds_per_cycle" ? Math.max(1, Math.round(val)) : val;
           this.updateLiveEquivalents();
           this.scheduleSimulate();
         }
+      });
+    }
+
+    const pressSel = document.getElementById("sf-press-machine");
+    if (pressSel) {
+      pressSel.addEventListener("change", () => {
+        this.state.press_machine_id = pressSel.value || "custom";
+        this.scheduleSimulate();
       });
     }
 
@@ -409,10 +439,47 @@ export class ShopfloorWorkbench {
   }
 
   renderResult(res) {
+    this.renderMachineStrip(res);
     this.renderMixerVisual(res);
     this.renderTimeComparison(res);
     this.renderSapromatGrid(res);
     this.renderProductionStrip(res);
+  }
+
+  renderMachineStrip(res) {
+    const pm = res.press_machine;
+    if (!pm) return;
+    const strip = document.getElementById("sf-machine-strip");
+    const sumEl = document.getElementById("sf-machine-summary");
+    const badgeEl = document.getElementById("sf-machine-badge");
+    const metaEl = document.getElementById("sf-machine-meta");
+    const warnEl = document.getElementById("sf-machine-warn");
+    const barEl = document.getElementById("sf-press-bar");
+
+    if (sumEl) sumEl.textContent = pm.summary_bg || pm.name;
+    const tone = pm.status === "PASS" ? (pm.machine_id === "custom" ? "ok" : "good") : pm.status === "WARN" ? "warn" : "danger";
+    if (strip) strip.className = `sf-machine-strip sf-tone-${tone}`;
+    if (badgeEl) {
+      badgeEl.textContent = pm.status_bg;
+      badgeEl.className = `sf-pill sf-pill-${tone}`;
+    }
+    if (metaEl) {
+      if (pm.machine_id === "custom") {
+        metaEl.textContent = `Калъпи/цикъл: ${pm.molds_per_cycle} · Ориентир ток: ${pm.kwh_per_piece} kWh/бр.`;
+      } else {
+        metaEl.textContent = `Плоча ${pm.useful_l_mm}×${pm.useful_w_mm} мм (отвор ${pm.opening_mm} мм) · ${pm.tonnage_tons} t (${pm.pistons}) · Ток: ${pm.kwh_per_cycle} kWh/цикъл (${pm.kwh_per_piece} kWh/бр.)`;
+        if (barEl) barEl.value = String(Math.round(pm.effective_bar));
+      }
+    }
+    if (warnEl) {
+      if (pm.warnings_bg && pm.warnings_bg.length) {
+        warnEl.textContent = pm.warnings_bg.join(" ");
+        warnEl.classList.remove("hidden");
+      } else {
+        warnEl.textContent = "";
+        warnEl.classList.add("hidden");
+      }
+    }
   }
 
   renderMixerVisual(res) {

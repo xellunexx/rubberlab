@@ -194,6 +194,20 @@ def run_ui_smoke(out_dir: Path) -> None:
                         timeout=8000,
                     )
 
+                    # Verify 9 Cemilusta presses + "custom" in selector and live press simulation
+                    assert page.locator("#sf-press-machine option").count() == 10, (
+                        "Expected custom + 9 Cemilusta presses in #sf-press-machine"
+                    )
+                    prev_sf = page.evaluate("() => window.__RUBBERLAB_SHOPFLOOR_COUNT || 0")
+                    page.locator("#sf-press-machine").select_option("ssp_80")
+                    page.locator("#sf-molds-cycle").fill("4")
+                    page.locator("#sf-molds-cycle").dispatch_event("input")
+                    page.wait_for_function(
+                        "(prev) => (window.__RUBBERLAB_SHOPFLOOR_COUNT || 0) > prev && (document.querySelector('#sf-machine-summary')?.textContent || '').includes('SSP-80')",
+                        arg=prev_sf,
+                        timeout=8000,
+                    )
+
                     # Click Formula Optimizer
                     page.locator("#btn-sf-optimize").click()
                     page.locator("#sf-opt-banner").wait_for(state="visible", timeout=15000)
