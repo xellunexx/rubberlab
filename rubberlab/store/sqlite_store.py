@@ -2243,3 +2243,475 @@ def _query_where_used_formulations(
     ]
 
 
+# ---------------------------------------------------------------------------
+# Slice 2 (0007): Equipment Master, Model Registry & Simulation Snapshots/Runs
+# Pure stdlib (sqlite3 + Decimal + json) — ZERO float or engine imports.
+# ---------------------------------------------------------------------------
+
+VALID_EQUIPMENT_CLASSES: frozenset[str] = frozenset(
+    {
+        "MIXER_PADDLE",
+        "MIXER_RIBBON",
+        "MIXER_INTENSIVE",
+        "MIXER_PLANETARY",
+        "DOSING_SKID",
+        "MOULD",
+        "HYDRAULIC_PRESS",
+        "THERMAL_UNIT",
+        "LAB_INSTRUMENT",
+    }
+)
+
+
+def _json_decimal_default(obj: Any) -> Any:
+    if isinstance(obj, Decimal):
+        return canonical_decimal_str(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _validate_optional_decimal_text(value: Any, field_name: str) -> str | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise RubberlabError("INVALID_ARGUMENTS", f"{field_name} must be a decimal value")
+    try:
+        dec = Decimal(str(value).strip())
+    except InvalidOperation as exc:
+        raise RubberlabError("INVALID_ARGUMENTS", f"{field_name} is not a valid decimal: {value!r}") from exc
+    if not dec.is_finite() or dec < Decimal("0"):
+        raise RubberlabError("INVALID_ARGUMENTS", f"{field_name} must be a finite non-negative decimal")
+    return canonical_decimal_str(dec)
+
+
+def add_equipment_asset(
+    db_path: Path,
+    *,
+    asset_id: str,
+    equipment_class: str,
+    manufacturer: str | None = None,
+    model: str | None = None,
+    serial_number: str | None = None,
+    working_capacity_kg: Any = None,
+    rated_envelope: dict[str, Any] | None = None,
+    geometry_spec: dict[str, Any] | None = None,
+    oem_doc_id: str | None = None,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    aid = validate_strict_id(asset_id, "asset_id")
+    eq_class = (equipment_class or "").strip().upper()
+    if eq_class not in VALID_EQUIPMENT_CLASSES:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"equipment_class must be one of {sorted(VALID_EQUIPMENT_CLASSES)}, got {equipment_class!r}",
+        )
+    cap_text = _validate_optional_decimal_text(working_capacity_kg, "working_capacity_kg")
+    rated_json = (
+        json.dumps(rated_envelope, sort_keys=True, ensure_ascii=False, default=_json_decimal_default)
+        if rated_envelope is not None
+        else None
+    )
+    geom_json = (
+        json.dumps(geometry_spec, sort_keys=True, ensure_ascii=False, default=_json_decimal_default)
+        if geometry_spec is not None
+        else None
+    )
+    now = _local_iso_now()
+
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            if oem_doc_id:
+                doc_row = con.execute(
+                    "SELECT document_id FROM supplier_document WHERE document_id = ?",
+                    (oem_doc_id,),
+                ).fetchone()
+                if doc_row is None:
+                    raise RubberlabError("NOT_FOUND", f"OEM document not found: {oem_doc_id}")
+            con.execute(
+                """
+                INSERT INTO equipment_asset (
+                    asset_id, equipment_class, manufacturer, model, serial_number,
+                    working_capacity_kg, rated_envelope_json, geometry_spec_json, oem_doc_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    aid,
+                    eq_class,
+                    manufacturer,
+                    model,
+                    serial_number,
+                    cap_text,
+                    rated_json,
+                    geom_json,
+                    oem_doc_id or None,
+                    now,
+                ),
+            )
+            con.execute("COMMIT")
+        except sqlite3.IntegrityError as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            if "UNIQUE constraint failed: equipment_asset.asset_id" in str(exc) or "PRIMARY KEY" in str(exc):
+                raise RubberlabError("ALREADY_EXISTS", f"Equipment asset already exists: {aid}") from exc
+            raise RubberlabError("DB_ERROR", f"Equipment insert failed: {exc}") from exc
+        except Exception:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+    finally:
+        con.close()
+
+    return {
+        "asset_id": aid,
+        "equipment_class": eq_class,
+        "manufacturer": manufacturer,
+        "model": model,
+        "serial_number": serial_number,
+        "working_capacity_kg": cap_text,
+        "rated_envelope": rated_envelope,
+        "geometry_spec": geometry_spec,
+        "oem_doc_id": oem_doc_id or None,
+        "created_at": now,
+    }
+
+
+def list_equipment_assets(
+    db_path: Path,
+    equipment_class: str | None = None,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        if equipment_class:
+            eq_class = equipment_class.strip().upper()
+            rows = con.execute(
+                "SELECT * FROM equipment_asset WHERE equipment_class = ? ORDER BY asset_id ASC",
+                (eq_class,),
+            ).fetchall()
+        else:
+            rows = con.execute("SELECT * FROM equipment_asset ORDER BY asset_id ASC").fetchall()
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        items.append(
+            {
+                "asset_id": str(r["asset_id"]),
+                "equipment_class": str(r["equipment_class"]),
+                "manufacturer": r["manufacturer"],
+                "model": r["model"],
+                "serial_number": r["serial_number"],
+                "working_capacity_kg": r["working_capacity_kg"],
+                "rated_envelope": json.loads(r["rated_envelope_json"]) if r["rated_envelope_json"] else None,
+                "geometry_spec": json.loads(r["geometry_spec_json"]) if r["geometry_spec_json"] else None,
+                "oem_doc_id": r["oem_doc_id"],
+                "created_at": str(r["created_at"]),
+            }
+        )
+    return {"equipment": items, "count": len(items)}
+
+
+def ensure_model_version(
+    db_path: Path,
+    *,
+    model_id: str,
+    engine_name: str,
+    model_name: str,
+    version: str,
+    mathematical_scope: str,
+    citation_dois: list[str],
+    calibration_status: str = "VERIFIED_NUMERICALLY",
+    applicability_domain: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    now = _local_iso_now()
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            existing = con.execute(
+                "SELECT model_id FROM model_version WHERE model_id = ?",
+                (model_id,),
+            ).fetchone()
+            if existing is None:
+                con.execute(
+                    """
+                    INSERT INTO model_version (
+                        model_id, engine_name, model_name, version, mathematical_scope,
+                        citation_dois_json, calibration_status, applicability_domain_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        model_id,
+                        engine_name,
+                        model_name,
+                        version,
+                        mathematical_scope,
+                        json.dumps(citation_dois, ensure_ascii=False),
+                        calibration_status,
+                        json.dumps(applicability_domain, ensure_ascii=False) if applicability_domain is not None else None,
+                        now,
+                    ),
+                )
+            con.execute("COMMIT")
+        except sqlite3.Error as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("DB_ERROR", f"Failed to register model_version: {exc}") from exc
+    finally:
+        con.close()
+    return {"model_id": model_id, "engine_name": engine_name, "version": version}
+
+
+def create_simulation_snapshot(
+    db_path: Path,
+    *,
+    snapshot_hash: str,
+    schema_version: str,
+    formulation_id: str | None,
+    revision: int | None,
+    operating_mode: str,
+    payload_json: str,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    now = _local_iso_now()
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            existing = con.execute(
+                "SELECT snapshot_hash, payload_json FROM simulation_input_snapshot WHERE snapshot_hash = ?",
+                (snapshot_hash,),
+            ).fetchone()
+            if existing is None:
+                con.execute(
+                    """
+                    INSERT INTO simulation_input_snapshot (
+                        snapshot_hash, schema_version, formulation_id, revision,
+                        operating_mode, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snapshot_hash,
+                        schema_version,
+                        formulation_id,
+                        revision,
+                        operating_mode,
+                        payload_json,
+                        now,
+                    ),
+                )
+            con.execute("COMMIT")
+        except sqlite3.IntegrityError as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("INVALID_ARGUMENTS", f"Snapshot constraint failed: {exc}") from exc
+        except sqlite3.Error as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("DB_ERROR", f"Snapshot write failed: {exc}") from exc
+    finally:
+        con.close()
+    return {"snapshot_hash": snapshot_hash, "created_at": now}
+
+
+def create_simulation_run(
+    db_path: Path,
+    *,
+    simulation_id: str,
+    job_type: str,
+    snapshot_hash: str,
+    model_id: str,
+    status: str,
+    epistemic_tag: str,
+    calibration_status: str,
+    seed: int = 0,
+    result: dict[str, Any] | None = None,
+    uncertainty: dict[str, Any] | None = None,
+    warnings: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    now = _local_iso_now()
+    completed_at = now if status in ("COMPLETED", "FAILED", "CANCELLED") else None
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            con.execute(
+                """
+                INSERT INTO simulation_run (
+                    simulation_id, job_type, snapshot_hash, model_id, status,
+                    epistemic_tag, calibration_status, seed, created_at, completed_at,
+                    result_json, uncertainty_json, warnings_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    simulation_id,
+                    job_type,
+                    snapshot_hash,
+                    model_id,
+                    status,
+                    epistemic_tag,
+                    calibration_status,
+                    int(seed),
+                    now,
+                    completed_at,
+                    json.dumps(result, ensure_ascii=False, default=_json_decimal_default) if result is not None else None,
+                    json.dumps(uncertainty, ensure_ascii=False, default=_json_decimal_default) if uncertainty is not None else None,
+                    json.dumps(warnings, ensure_ascii=False, default=_json_decimal_default) if warnings is not None else None,
+                ),
+            )
+            con.execute("COMMIT")
+        except sqlite3.Error as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("DB_ERROR", f"Simulation run insert failed: {exc}") from exc
+    finally:
+        con.close()
+    return {"simulation_id": simulation_id, "status": status, "created_at": now, "completed_at": completed_at}
+
+
+def _row_to_simulation_dict(r: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "simulation_id": str(r["simulation_id"]),
+        "job_type": str(r["job_type"]),
+        "snapshot_hash": str(r["snapshot_hash"]),
+        "model_id": str(r["model_id"]),
+        "status": str(r["status"]),
+        "epistemic_tag": str(r["epistemic_tag"]),
+        "calibration_status": str(r["calibration_status"]),
+        "seed": int(r["seed"]),
+        "created_at": str(r["created_at"]),
+        "completed_at": r["completed_at"],
+        "result": json.loads(r["result_json"]) if r["result_json"] else None,
+        "uncertainty": json.loads(r["uncertainty_json"]) if r["uncertainty_json"] else None,
+        "warnings": json.loads(r["warnings_json"]) if r["warnings_json"] else [],
+    }
+
+
+def get_simulation_run(db_path: Path, simulation_id: str) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        row = con.execute(
+            "SELECT * FROM simulation_run WHERE simulation_id = ?",
+            (simulation_id,),
+        ).fetchone()
+        if row is None:
+            raise RubberlabError("NOT_FOUND", f"Simulation run not found: {simulation_id}")
+        snap = con.execute(
+            "SELECT operating_mode, formulation_id, revision, created_at FROM simulation_input_snapshot WHERE snapshot_hash = ?",
+            (row["snapshot_hash"],),
+        ).fetchone()
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    sim = _row_to_simulation_dict(row)
+    if snap is not None:
+        sim["operating_mode"] = str(snap["operating_mode"])
+        sim["formulation_id"] = snap["formulation_id"]
+        sim["revision"] = snap["revision"]
+    return {"simulation": sim}
+
+
+def list_simulation_runs(
+    db_path: Path,
+    *,
+    formulation_id: str | None = None,
+    job_type: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+    if formulation_id:
+        clauses.append("s.formulation_id = ?")
+        params.append(formulation_id)
+    if job_type:
+        clauses.append("r.job_type = ?")
+        params.append(job_type.strip().upper())
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(max(1, min(int(limit), 200)))
+
+    con = _connect(db_path)
+    try:
+        rows = con.execute(
+            f"""
+            SELECT r.*, s.operating_mode, s.formulation_id, s.revision
+            FROM simulation_run r
+            JOIN simulation_input_snapshot s ON s.snapshot_hash = r.snapshot_hash
+            {where_sql}
+            ORDER BY r.created_at DESC
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        d = _row_to_simulation_dict(r)
+        d["operating_mode"] = str(r["operating_mode"])
+        d["formulation_id"] = r["formulation_id"]
+        d["revision"] = r["revision"]
+        items.append(d)
+    return {"simulations": items, "count": len(items)}
+
+
+def cancel_simulation_run(db_path: Path, simulation_id: str) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    now = _local_iso_now()
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            row = con.execute(
+                "SELECT simulation_id, status FROM simulation_run WHERE simulation_id = ?",
+                (simulation_id,),
+            ).fetchone()
+            if row is None:
+                raise RubberlabError("NOT_FOUND", f"Simulation run not found: {simulation_id}")
+            current_status = str(row["status"])
+            if current_status in ("COMPLETED", "FAILED", "CANCELLED"):
+                con.execute("ROLLBACK")
+                return {
+                    "simulation_id": simulation_id,
+                    "status": current_status,
+                    "cancelled": current_status == "CANCELLED",
+                    "note": f"Simulation already in terminal state {current_status}",
+                }
+            con.execute(
+                "UPDATE simulation_run SET status = 'CANCELLED', completed_at = ? WHERE simulation_id = ?",
+                (now, simulation_id),
+            )
+            con.execute("COMMIT")
+        except RubberlabError:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+        except sqlite3.Error as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("DB_ERROR", f"Cancel simulation failed: {exc}") from exc
+    finally:
+        con.close()
+    return {
+        "simulation_id": simulation_id,
+        "status": "CANCELLED",
+        "cancelled": True,
+        "completed_at": now,
+    }
+
+
+

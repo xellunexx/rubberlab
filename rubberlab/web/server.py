@@ -2,18 +2,50 @@
 
 from __future__ import annotations
 
+import json
+import math
 import mimetypes
+import os
+from decimal import Decimal
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from rubberlab.cli import _parse_json_object, _render_json
+from rubberlab.cli import _parse_json_object
 from rubberlab.domain.errors import RubberlabError
-from rubberlab.domain.units import NON_RUBBER_FAMILIES, RUBBER_FAMILIES
+from rubberlab.domain.units import NON_RUBBER_FAMILIES, RUBBER_FAMILIES, canonical_decimal_str
+from rubberlab.engines import orchestrator as sim_orchestrator
 from rubberlab.science.compatibility import evaluate_compatibility
 from rubberlab.store import sqlite_store
+
+
+def _render_web_json(value: Any) -> str:
+    """Render JSON for HTTP API: exact unquoted Decimal numbers + finite floats from engines."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, Decimal):
+        return canonical_decimal_str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"Non-finite float cannot be serialized to JSON: {value!r}")
+        return json.dumps(value, allow_nan=False)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_render_web_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        parts = [
+            f"{json.dumps(str(k), ensure_ascii=False)}: {_render_web_json(v)}"
+            for k, v in value.items()
+        ]
+        return "{" + ", ".join(parts) + "}"
+    raise TypeError(f"Unsupported JSON value type: {type(value).__name__}")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB hard cap
@@ -27,6 +59,7 @@ _ERROR_STATUS: dict[str, int] = {
     "HISTORY_INCONSISTENT": HTTPStatus.CONFLICT,
     "PAYLOAD_TOO_LARGE": HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
     "INPUT_INCOMPLETE": HTTPStatus.UNPROCESSABLE_ENTITY,
+    "ENGINES_DISABLED": HTTPStatus.SERVICE_UNAVAILABLE,
     "DB_NOT_INITIALIZED": HTTPStatus.SERVICE_UNAVAILABLE,
     "DB_ERROR": HTTPStatus.INTERNAL_SERVER_ERROR,
 }
@@ -61,7 +94,7 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
-        body = (_render_json(payload) + "\n").encode("utf-8")
+        body = (_render_web_json(payload) + "\n").encode("utf-8")
         self._send_bytes(status, "application/json; charset=utf-8", body)
 
     def _read_json_body(self) -> dict[str, Any]:
@@ -190,7 +223,11 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
                             "science-substances",
                             "science-citations",
                             "compatibility-evaluate",
+                            "equipment",
+                            "simulations",
                         ],
+                        "engines_enabled": sim_orchestrator.engines_enabled(),
+                        "solvers": sim_orchestrator.list_registered_solvers(),
                     },
                 )
                 return
@@ -397,6 +434,82 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json(HTTPStatus.OK, {"ok": True, **result})
                 return
+
+            if method == "GET" and subpath == "/equipment":
+                eq_class = query.get("equipment_class", [None])[0]
+                result = sqlite_store.list_equipment_assets(db, equipment_class=eq_class)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/equipment":
+                body = self._read_json_body()
+                result = sqlite_store.add_equipment_asset(
+                    db_path=db,
+                    asset_id=body.get("asset_id", ""),
+                    equipment_class=body.get("equipment_class", ""),
+                    manufacturer=body.get("manufacturer"),
+                    model=body.get("model"),
+                    serial_number=body.get("serial_number"),
+                    working_capacity_kg=body.get("working_capacity_kg"),
+                    rated_envelope=body.get("rated_envelope"),
+                    geometry_spec=body.get("geometry_spec"),
+                    oem_doc_id=body.get("oem_doc_id"),
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/simulations":
+                formulation_id = query.get("formulation_id", [None])[0]
+                job_type = query.get("job_type", [None])[0]
+                limit_raw = query.get("limit", ["50"])[0]
+                try:
+                    limit_val = int(limit_raw)
+                except ValueError as exc:
+                    raise RubberlabError("INVALID_ARGUMENTS", "limit must be an integer") from exc
+                result = sqlite_store.list_simulation_runs(
+                    db, formulation_id=formulation_id, job_type=job_type, limit=limit_val
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/simulations":
+                body = self._read_json_body()
+                rev_raw = body.get("revision")
+                rev_val: int | None = None
+                if rev_raw is not None:
+                    try:
+                        rev_val = int(rev_raw)
+                    except (TypeError, ValueError) as exc:
+                        raise RubberlabError("INVALID_ARGUMENTS", "revision must be an integer") from exc
+                seed_raw = body.get("seed", 0)
+                try:
+                    seed_val = int(seed_raw)
+                except (TypeError, ValueError) as exc:
+                    raise RubberlabError("INVALID_ARGUMENTS", "seed must be an integer") from exc
+                result = sim_orchestrator.run_simulation(
+                    db,
+                    job_type=body.get("job_type", ""),
+                    payload=body.get("payload") if isinstance(body.get("payload"), dict) else {},
+                    operating_mode=body.get("operating_mode", "EXPLORATION"),
+                    formulation_id=body.get("formulation_id"),
+                    revision=rev_val,
+                    seed=seed_val,
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if subpath.startswith("/simulations/"):
+                rest = subpath[len("/simulations/") :]
+                if method == "POST" and rest.endswith("/cancel"):
+                    sim_id = unquote(rest[: -len("/cancel")])
+                    result = sqlite_store.cancel_simulation_run(db, sim_id)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    return
+                if method == "GET" and "/" not in rest:
+                    sim_id = unquote(rest)
+                    result = sqlite_store.get_simulation_run(db, sim_id)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    return
 
             if method == "GET" and subpath == "/verify-documents":
                 result = sqlite_store.verify_documents(db)
