@@ -2160,6 +2160,19 @@ def trace_entity(db_path: Path, entity_type: str, entity_id: str) -> dict[str, A
                             if r["coa_document_id"]:
                                 doc_id_set.add(r["coa_document_id"])
                     docs = _query_docs_by_ids(con, sorted(doc_id_set))
+                lab_tests = [
+                    dict(r)
+                    for r in con.execute(
+                        """
+                        SELECT test_id, revision, batch_ref, standard_code, method_edition,
+                               operator, created_at
+                        FROM laboratory_test
+                        WHERE formulation_id = ?
+                        ORDER BY created_at DESC
+                        """,
+                        (eid,),
+                    ).fetchall()
+                ]
                 result = {
                     "entity_type": "formulation",
                     "entity_id": eid,
@@ -2177,6 +2190,7 @@ def trace_entity(db_path: Path, entity_type: str, entity_id: str) -> dict[str, A
                     "grade_ids": grade_ids,
                     "lot_ids": lot_ids,
                     "documents": docs,
+                    "laboratory_tests": lab_tests,
                 }
         finally:
             if con.in_transaction:
@@ -2712,6 +2726,561 @@ def cancel_simulation_run(db_path: Path, simulation_id: str) -> dict[str, Any]:
         "cancelled": True,
         "completed_at": now,
     }
+
+
+_VALID_LAB_STANDARD_CODES: frozenset[str] = frozenset(
+    {
+        "ISO_37_2024",
+        "ISO_7619_1",
+        "ISO_815_1_2019",
+        "ISO_4649_2024",
+        "ASTM_D2240",
+        "ASTM_D395",
+        "EN_1177_HIC",
+        "DSC_CURE",
+        "RHEOMETER",
+        "SIEVE_PSD",
+        "MOISTURE_KF",
+        "CUSTOM",
+    }
+)
+
+_VALID_CALIBRATION_STATUSES: frozenset[str] = frozenset(
+    {
+        "NOT_CONFIGURED",
+        "INPUT_INCOMPLETE",
+        "UNCALIBRATED",
+        "VERIFICATION_FAILED",
+        "VERIFIED_NUMERICALLY",
+        "CALIBRATED",
+        "VALIDATED_WITHIN_DOMAIN",
+        "OUT_OF_DOMAIN",
+        "EXPIRED",
+        "REJECTED",
+    }
+)
+
+
+def _row_to_lab_test_dict(r: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "test_id": str(r["test_id"]),
+        "formulation_id": r["formulation_id"],
+        "revision": int(r["revision"]) if r["revision"] is not None else None,
+        "batch_ref": str(r["batch_ref"]),
+        "standard_code": str(r["standard_code"]),
+        "method_edition": r["method_edition"],
+        "equipment_asset_id": r["equipment_asset_id"],
+        "conditioning_history": r["conditioning_history"],
+        "operator": r["operator"],
+        "raw_file_path": r["raw_file_path"],
+        "raw_file_sha256": r["raw_file_sha256"],
+        "created_at": str(r["created_at"]),
+    }
+
+
+def _row_to_lab_result_dict(r: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "result_id": str(r["result_id"]),
+        "test_id": str(r["test_id"]),
+        "replicate_no": int(r["replicate_no"]),
+        "specimen_location": r["specimen_location"],
+        "metric_name": str(r["metric_name"]),
+        "value_text": str(r["value_text"]),
+        "unit": str(r["unit"]),
+        "uncertainty_text": r["uncertainty_text"],
+        "epistemic_tag": str(r["epistemic_tag"]),
+        "created_at": str(r["created_at"]),
+    }
+
+
+def create_laboratory_test(
+    db_path: Path,
+    *,
+    batch_ref: str,
+    standard_code: str,
+    formulation_id: str | None = None,
+    revision: int | None = None,
+    method_edition: str | None = None,
+    equipment_asset_id: str | None = None,
+    conditioning_history: str | None = None,
+    operator: str | None = None,
+    raw_file_path: str | None = None,
+    raw_file_sha256: str | None = None,
+    test_id: str | None = None,
+    results: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    bref = (batch_ref or "").strip()
+    if not bref:
+        raise RubberlabError("INVALID_ARGUMENTS", "batch_ref is required")
+    scode = (standard_code or "").strip().upper()
+    if scode not in _VALID_LAB_STANDARD_CODES:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"standard_code must be one of {sorted(_VALID_LAB_STANDARD_CODES)}, got {standard_code!r}",
+        )
+    tid = validate_strict_id(test_id, "test_id") if test_id else f"LAB-{uuid.uuid4().hex[:10].upper()}"
+    rev_val: int | None = None
+    if revision is not None:
+        try:
+            rev_val = int(revision)
+        except (TypeError, ValueError) as exc:
+            raise RubberlabError("INVALID_ARGUMENTS", "revision must be an integer >= 1") from exc
+        if rev_val < 1:
+            raise RubberlabError("INVALID_ARGUMENTS", "revision must be >= 1")
+
+    parsed_results: list[dict[str, Any]] = []
+    if results is not None:
+        if not isinstance(results, list):
+            raise RubberlabError("INVALID_ARGUMENTS", "results must be a list")
+        for idx, item in enumerate(results, start=1):
+            if not isinstance(item, dict):
+                raise RubberlabError("INVALID_ARGUMENTS", f"results[{idx - 1}] must be an object")
+            tag = str(item.get("epistemic_tag", "MEASURED")).strip().upper()
+            if tag != "MEASURED":
+                raise RubberlabError(
+                    "EPISTEMIC_VIOLATION",
+                    f"laboratory_result epistemic_tag must be MEASURED, got {tag!r}",
+                )
+            try:
+                rep_no = int(item.get("replicate_no", idx))
+            except (TypeError, ValueError) as exc:
+                raise RubberlabError("INVALID_ARGUMENTS", "replicate_no must be an integer >= 1") from exc
+            if rep_no < 1:
+                raise RubberlabError("INVALID_ARGUMENTS", "replicate_no must be >= 1")
+            mname = str(item.get("metric_name") or "").strip()
+            vtext = str(item.get("value_text") if item.get("value_text") is not None else "").strip()
+            unit_s = str(item.get("unit") or "").strip()
+            if not mname or not vtext or not unit_s:
+                raise RubberlabError(
+                    "INVALID_ARGUMENTS",
+                    "Each laboratory_result requires non-empty metric_name, value_text, and unit",
+                )
+            rid = (
+                validate_strict_id(str(item["result_id"]), "result_id")
+                if item.get("result_id")
+                else f"RES-{uuid.uuid4().hex[:10].upper()}"
+            )
+            unc = item.get("uncertainty_text")
+            parsed_results.append(
+                {
+                    "result_id": rid,
+                    "replicate_no": rep_no,
+                    "specimen_location": item.get("specimen_location"),
+                    "metric_name": mname,
+                    "value_text": vtext,
+                    "unit": unit_s,
+                    "uncertainty_text": str(unc) if unc is not None and str(unc).strip() != "" else None,
+                    "epistemic_tag": "MEASURED",
+                }
+            )
+
+    now = _local_iso_now()
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            con.execute(
+                """
+                INSERT INTO laboratory_test (
+                    test_id, formulation_id, revision, batch_ref, standard_code,
+                    method_edition, equipment_asset_id, conditioning_history, operator,
+                    raw_file_path, raw_file_sha256, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tid,
+                    formulation_id or None,
+                    rev_val,
+                    bref,
+                    scode,
+                    method_edition or None,
+                    equipment_asset_id or None,
+                    conditioning_history or None,
+                    operator or None,
+                    raw_file_path or None,
+                    raw_file_sha256 or None,
+                    now,
+                ),
+            )
+            inserted_results: list[dict[str, Any]] = []
+            for r in parsed_results:
+                con.execute(
+                    """
+                    INSERT INTO laboratory_result (
+                        result_id, test_id, replicate_no, specimen_location, metric_name,
+                        value_text, unit, uncertainty_text, epistemic_tag, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MEASURED', ?)
+                    """,
+                    (
+                        r["result_id"],
+                        tid,
+                        r["replicate_no"],
+                        r["specimen_location"],
+                        r["metric_name"],
+                        r["value_text"],
+                        r["unit"],
+                        r["uncertainty_text"],
+                        now,
+                    ),
+                )
+                inserted_results.append({"test_id": tid, "created_at": now, **r})
+            con.execute("COMMIT")
+        except sqlite3.IntegrityError as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("INVALID_ARGUMENTS", f"Laboratory test constraint failed: {exc}") from exc
+        except sqlite3.Error as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("DB_ERROR", f"Laboratory test write failed: {exc}") from exc
+    finally:
+        con.close()
+
+    test_obj = {
+        "test_id": tid,
+        "formulation_id": formulation_id or None,
+        "revision": rev_val,
+        "batch_ref": bref,
+        "standard_code": scode,
+        "method_edition": method_edition or None,
+        "equipment_asset_id": equipment_asset_id or None,
+        "conditioning_history": conditioning_history or None,
+        "operator": operator or None,
+        "raw_file_path": raw_file_path or None,
+        "raw_file_sha256": raw_file_sha256 or None,
+        "created_at": now,
+    }
+    return {"laboratory_test": test_obj, "results": inserted_results}
+
+
+def add_laboratory_result(
+    db_path: Path,
+    *,
+    test_id: str,
+    replicate_no: int,
+    metric_name: str,
+    value_text: str,
+    unit: str,
+    specimen_location: str | None = None,
+    uncertainty_text: str | None = None,
+    epistemic_tag: str = "MEASURED",
+    result_id: str | None = None,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    tag = (epistemic_tag or "MEASURED").strip().upper()
+    if tag != "MEASURED":
+        raise RubberlabError(
+            "EPISTEMIC_VIOLATION",
+            f"laboratory_result epistemic_tag must be MEASURED, got {epistemic_tag!r}",
+        )
+    try:
+        rep_no = int(replicate_no)
+    except (TypeError, ValueError) as exc:
+        raise RubberlabError("INVALID_ARGUMENTS", "replicate_no must be an integer >= 1") from exc
+    if rep_no < 1:
+        raise RubberlabError("INVALID_ARGUMENTS", "replicate_no must be >= 1")
+    mname = (metric_name or "").strip()
+    vtext = str(value_text if value_text is not None else "").strip()
+    unit_s = (unit or "").strip()
+    if not mname or not vtext or not unit_s:
+        raise RubberlabError("INVALID_ARGUMENTS", "metric_name, value_text, and unit are required")
+
+    rid = validate_strict_id(result_id, "result_id") if result_id else f"RES-{uuid.uuid4().hex[:10].upper()}"
+    unc = str(uncertainty_text) if uncertainty_text is not None and str(uncertainty_text).strip() != "" else None
+    now = _local_iso_now()
+
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            exists = con.execute(
+                "SELECT test_id FROM laboratory_test WHERE test_id = ?",
+                (test_id,),
+            ).fetchone()
+            if exists is None:
+                raise RubberlabError("NOT_FOUND", f"Laboratory test not found: {test_id}")
+            con.execute(
+                """
+                INSERT INTO laboratory_result (
+                    result_id, test_id, replicate_no, specimen_location, metric_name,
+                    value_text, unit, uncertainty_text, epistemic_tag, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MEASURED', ?)
+                """,
+                (rid, test_id, rep_no, specimen_location, mname, vtext, unit_s, unc, now),
+            )
+            con.execute("COMMIT")
+        except RubberlabError:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+        except sqlite3.IntegrityError as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("INVALID_ARGUMENTS", f"Laboratory result constraint failed: {exc}") from exc
+        except sqlite3.Error as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("DB_ERROR", f"Laboratory result write failed: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "result": {
+            "result_id": rid,
+            "test_id": test_id,
+            "replicate_no": rep_no,
+            "specimen_location": specimen_location,
+            "metric_name": mname,
+            "value_text": vtext,
+            "unit": unit_s,
+            "uncertainty_text": unc,
+            "epistemic_tag": "MEASURED",
+            "created_at": now,
+        }
+    }
+
+
+def list_laboratory_tests(
+    db_path: Path,
+    *,
+    formulation_id: str | None = None,
+    batch_ref: str | None = None,
+    standard_code: str | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+    if formulation_id:
+        clauses.append("formulation_id = ?")
+        params.append(formulation_id)
+    if batch_ref:
+        clauses.append("batch_ref = ?")
+        params.append(batch_ref)
+    if standard_code:
+        clauses.append("standard_code = ?")
+        params.append(standard_code.strip().upper())
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(max(1, min(int(limit), 500)))
+
+    con = _connect(db_path)
+    try:
+        rows = con.execute(
+            f"SELECT * FROM laboratory_test {where_sql} ORDER BY created_at DESC LIMIT ?",
+            params,
+        ).fetchall()
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            t_obj = _row_to_lab_test_dict(r)
+            res_rows = con.execute(
+                "SELECT * FROM laboratory_result WHERE test_id = ? ORDER BY replicate_no ASC, created_at ASC",
+                (t_obj["test_id"],),
+            ).fetchall()
+            t_obj["results"] = [_row_to_lab_result_dict(rr) for rr in res_rows]
+            t_obj["results_count"] = len(t_obj["results"])
+            items.append(t_obj)
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return {"laboratory_tests": items, "count": len(items)}
+
+
+def list_laboratory_results(db_path: Path, *, test_id: str) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        exists = con.execute(
+            "SELECT test_id FROM laboratory_test WHERE test_id = ?",
+            (test_id,),
+        ).fetchone()
+        if exists is None:
+            raise RubberlabError("NOT_FOUND", f"Laboratory test not found: {test_id}")
+        rows = con.execute(
+            "SELECT * FROM laboratory_result WHERE test_id = ? ORDER BY replicate_no ASC, created_at ASC",
+            (test_id,),
+        ).fetchall()
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    items = [_row_to_lab_result_dict(r) for r in rows]
+    return {"test_id": test_id, "results": items, "count": len(items)}
+
+
+def _row_to_calibration_dict(r: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "cal_id": str(r["cal_id"]),
+        "model_id": str(r["model_id"]),
+        "dataset_hash": str(r["dataset_hash"]),
+        "batch_split": json.loads(r["batch_split_json"]),
+        "fitted_params": json.loads(r["fitted_params_json"]),
+        "metrics": json.loads(r["metrics_json"]),
+        "residuals": json.loads(r["residuals_json"]),
+        "applicability_domain": json.loads(r["applicability_domain_json"]),
+        "status": str(r["status"]),
+        "created_at": str(r["created_at"]),
+    }
+
+
+def create_calibration_run(
+    db_path: Path,
+    *,
+    model_id: str,
+    dataset_hash: str,
+    batch_split: dict[str, Any],
+    fitted_params: dict[str, Any],
+    metrics: dict[str, Any],
+    residuals: list[dict[str, Any]],
+    applicability_domain: dict[str, Any],
+    status: str,
+    cal_id: str | None = None,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    st = (status or "").strip().upper()
+    if st not in _VALID_CALIBRATION_STATUSES:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"status must be one of {sorted(_VALID_CALIBRATION_STATUSES)}, got {status!r}",
+        )
+    cid = validate_strict_id(cal_id, "cal_id") if cal_id else f"CAL-{uuid.uuid4().hex[:10].upper()}"
+    now = _local_iso_now()
+
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            mv = con.execute(
+                "SELECT model_id FROM model_version WHERE model_id = ?",
+                (model_id,),
+            ).fetchone()
+            if mv is None:
+                con.execute(
+                    """
+                    INSERT INTO model_version (
+                        model_id, engine_name, model_name, version, mathematical_scope,
+                        citation_dois_json, calibration_status, applicability_domain_json, created_at
+                    ) VALUES (?, 'calibration', ?, '1.0.0', 'Engine 6 batch-grouped calibration', '[]', ?, ?, ?)
+                    """,
+                    (
+                        model_id,
+                        model_id,
+                        st,
+                        json.dumps(applicability_domain, ensure_ascii=False, default=_json_decimal_default),
+                        now,
+                    ),
+                )
+            else:
+                con.execute(
+                    """
+                    UPDATE model_version
+                    SET calibration_status = ?, applicability_domain_json = ?
+                    WHERE model_id = ?
+                    """,
+                    (
+                        st,
+                        json.dumps(applicability_domain, ensure_ascii=False, default=_json_decimal_default),
+                        model_id,
+                    ),
+                )
+            con.execute(
+                """
+                INSERT INTO calibration_run (
+                    cal_id, model_id, dataset_hash, batch_split_json,
+                    fitted_params_json, metrics_json, residuals_json,
+                    applicability_domain_json, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cid,
+                    model_id,
+                    dataset_hash,
+                    json.dumps(batch_split, ensure_ascii=False, default=_json_decimal_default),
+                    json.dumps(fitted_params, ensure_ascii=False, default=_json_decimal_default),
+                    json.dumps(metrics, ensure_ascii=False, default=_json_decimal_default),
+                    json.dumps(residuals, ensure_ascii=False, default=_json_decimal_default),
+                    json.dumps(applicability_domain, ensure_ascii=False, default=_json_decimal_default),
+                    st,
+                    now,
+                ),
+            )
+            con.execute("COMMIT")
+        except sqlite3.Error as exc:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise RubberlabError("DB_ERROR", f"Calibration run write failed: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "calibration_run": {
+            "cal_id": cid,
+            "model_id": model_id,
+            "dataset_hash": dataset_hash,
+            "batch_split": batch_split,
+            "fitted_params": fitted_params,
+            "metrics": metrics,
+            "residuals": residuals,
+            "applicability_domain": applicability_domain,
+            "status": st,
+            "created_at": now,
+        }
+    }
+
+
+def get_calibration_run(db_path: Path, cal_id: str) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        row = con.execute(
+            "SELECT * FROM calibration_run WHERE cal_id = ?",
+            (cal_id,),
+        ).fetchone()
+        if row is None:
+            raise RubberlabError("NOT_FOUND", f"Calibration run not found: {cal_id}")
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+    return {"calibration_run": _row_to_calibration_dict(row)}
+
+
+def list_calibration_runs(
+    db_path: Path,
+    *,
+    model_id: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+    if model_id:
+        clauses.append("model_id = ?")
+        params.append(model_id)
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(max(1, min(int(limit), 200)))
+
+    con = _connect(db_path)
+    try:
+        rows = con.execute(
+            f"SELECT * FROM calibration_run {where_sql} ORDER BY created_at DESC LIMIT ?",
+            params,
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    items = [_row_to_calibration_dict(r) for r in rows]
+    return {"calibration_runs": items, "count": len(items)}
+
 
 
 

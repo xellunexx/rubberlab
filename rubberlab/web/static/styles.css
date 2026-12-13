@@ -733,6 +733,130 @@ input[type="range"] {
   font-size: 13px;
 }
 
+/* Slice 5: Laboratory & Calibration Panel */
+.cal-main-grid {
+  align-items: start;
+}
+.cal-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.form-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.form-3col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.cal-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cal-metric-box {
+  background: var(--surface-elev);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.cal-metric-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 3px;
+}
+.cal-params-box {
+  background: var(--surface-elev);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  margin-bottom: 10px;
+}
+.cal-param-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cal-batch-box {
+  background: var(--surface-elev);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.batch-split-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.batch-split-lists {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text);
+}
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.data-table th,
+.data-table td {
+  text-align: left;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.data-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+.ood-verdict-box {
+  margin-top: 12px;
+  background: var(--surface-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+.ood-verdict-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.ood-reasons {
+  margin: 6px 0 0 18px;
+  padding: 0;
+  color: #ffe4e6;
+}
+.ood-reasons li {
+  margin-bottom: 3px;
+}
+
 @media (max-width: 1180px) {
   .preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lab-grid { grid-template-columns: 1fr; }
@@ -740,7 +864,7 @@ input[type="range"] {
   .kpi-4-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .delta-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .timeline-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .two-col-grid, .charts-grid { grid-template-columns: 1fr; }
+  .two-col-grid, .charts-grid, .form-2col, .form-3col, .cal-metrics-strip { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .preset-grid, .kpi-4-grid, .delta-grid, .timeline-track { grid-template-columns: 1fr; }

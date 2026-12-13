@@ -30,6 +30,7 @@
 
     <nav class="tabs" role="tablist" aria-label="Основна навигация">
       <button class="tab active" data-tab="lab" role="tab" aria-selected="true" data-i18n="tab_lab">Интерактивна лаборатория</button>
+      <button class="tab" data-tab="calibration" role="tab" aria-selected="false" data-i18n="tab_calibration">Калибрация (Lab)</button>
       <button class="tab" data-tab="formulations" role="tab" aria-selected="false" data-i18n="tab_formulations">Рецептури</button>
       <button class="tab" data-tab="registry" role="tab" aria-selected="false" data-i18n="tab_registry">Регистър и проследимост</button>
       <button class="tab" data-tab="audit" role="tab" aria-selected="false" data-i18n="tab_audit">Съвместимост и одит</button>
@@ -382,6 +383,184 @@
               <button class="ep-badge ep-calculated clickable-badge" type="button" data-open-science="PU_BINDER">ИЗЧИСЛЕНО · PubChem GHS</button>
             </div>
             <div id="smart-alerts" class="alerts-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1B: LABORATORY TESTS & ENGINE 6 CALIBRATION (LABORATORY MODE) -->
+    <section id="tab-calibration" class="tab-panel">
+      <div class="card toolbar-row">
+        <div>
+          <h1 class="section-title">Лабораторни изпитвания (MEASURED) и Engine 6 Калибрация</h1>
+          <p class="muted">Неизменяеми измерени проби (ISO/ASTM/EN 1177/DSC/Реометър), групово разделяне по партида (<code>batch_ref</code>) без изтичане на реплики и порта за област на приложимост (Out-of-Domain Gate).</p>
+        </div>
+        <div class="btn-row">
+          <button id="btn-cal-demo" class="btn btn-primary" type="button">Калибрирай DSC / Кинетика (демо датасет)</button>
+          <button id="btn-cal-from-lab" class="btn btn-secondary" type="button">Калибрирай от лабораторни тестове</button>
+        </div>
+      </div>
+
+      <div class="two-col-grid cal-main-grid">
+        <!-- LEFT: LAB TEST INGESTION + TABLE -->
+        <div class="cal-col">
+          <div class="card">
+            <div class="card-head">
+              <h3>Въвеждане на лабораторен тест (<code>/api/v1/laboratory-tests</code>)</h3>
+              <span class="ep-badge ep-measured">ИЗМЕРЕНО (MEASURED)</span>
+            </div>
+            <form id="lab-test-form" class="stack-form">
+              <div class="form-2col">
+                <label><span>Стандарт (ISO / ASTM / EN 1177 / DSC)</span>
+                  <select id="lab-standard" class="select">
+                    <option value="DSC_CURE">DSC_CURE (Диференциална сканираща калориметрия)</option>
+                    <option value="ISO_37_2024">ISO_37_2024 (Якост на опън)</option>
+                    <option value="ISO_7619_1">ISO_7619_1 (Твърдост Shore A)</option>
+                    <option value="ISO_815_1_2019">ISO_815_1_2019 (Остатъчна деформация)</option>
+                    <option value="ISO_4649_2024">ISO_4649_2024 (Износоустойчивост)</option>
+                    <option value="ASTM_D2240">ASTM_D2240 (Твърдост дурометър)</option>
+                    <option value="ASTM_D395">ASTM_D395 (Compression Set)</option>
+                    <option value="EN_1177_HIC">EN_1177_HIC (Критична височина на падане)</option>
+                    <option value="RHEOMETER">RHEOMETER (Реометър / MDR)</option>
+                    <option value="SIEVE_PSD">SIEVE_PSD (Ситов анализ)</option>
+                    <option value="MOISTURE_KF">MOISTURE_KF (Влага Karl Fischer)</option>
+                    <option value="CUSTOM">CUSTOM (Лабораторен метод)</option>
+                  </select>
+                </label>
+                <label><span>Партида (<code>batch_ref</code>)</span>
+                  <input id="lab-batch-ref" class="input mono" type="text" value="LAB-B01" required />
+                </label>
+              </div>
+              <div class="form-2col">
+                <label><span>Показател (metric_name)</span>
+                  <input id="lab-metric" class="input mono" type="text" value="cure_rate_s" required />
+                </label>
+                <label><span>Оператор</span>
+                  <input id="lab-operator" class="input" type="text" value="Инж. Петров" />
+                </label>
+              </div>
+              <div class="form-3col">
+                <label><span>Реплика 1 (ядро)</span>
+                  <input id="lab-val1" class="input mono" type="text" value="0.0142" required />
+                </label>
+                <label><span>Реплика 2 (повърхност)</span>
+                  <input id="lab-val2" class="input mono" type="text" value="0.0148" />
+                </label>
+                <label><span>Единица</span>
+                  <input id="lab-unit" class="input mono" type="text" value="1/s" required />
+                </label>
+              </div>
+              <button id="btn-lab-submit" class="btn btn-primary" type="submit">Запиши лабораторен тест (MEASURED)</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Записани лабораторни тестове (неизменяеми реплики)</h3>
+              <span id="lab-tests-count" class="count-badge mono">0</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Партида</th>
+                    <th>Стандарт</th>
+                    <th>Реплики</th>
+                    <th>Епистемичен статус</th>
+                  </tr>
+                </thead>
+                <tbody id="lab-tests-tbody">
+                  <tr><td colspan="5" class="muted">Зареждане...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: CALIBRATION METRICS + PURE SVG PLOTS + OOD PROBE -->
+        <div class="cal-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Резултат от калибрация (Engine 6)</h3>
+                <div id="cal-run-id" class="muted mono">Няма активна калибрация</div>
+              </div>
+              <span id="cal-status-badge" class="ep-badge ep-illustrative">UNCALIBRATED</span>
+            </div>
+
+            <div class="cal-metrics-strip">
+              <div class="cal-metric-box">
+                <div class="delta-label">MAE (Train / Val)</div>
+                <div id="cal-mae-val" class="mono cal-metric-val">—</div>
+              </div>
+              <div class="cal-metric-box">
+                <div class="delta-label">RMSE (Train / Val)</div>
+                <div id="cal-rmse-val" class="mono cal-metric-val">—</div>
+              </div>
+              <div class="cal-metric-box">
+                <div class="delta-label">R² (Train / Val)</div>
+                <div id="cal-r2-val" class="mono cal-metric-val">—</div>
+              </div>
+            </div>
+
+            <div id="cal-fitted-params" class="cal-params-box">
+              <div class="muted">Натиснете „Калибрирай DSC / Кинетика (демо датасет)“, за да изчислите параметрите и 95% доверителни интервали.</div>
+            </div>
+
+            <div id="cal-batch-split" class="cal-batch-box"></div>
+
+            <div class="charts-grid" style="margin-top:10px;">
+              <div class="chart-box">
+                <div class="chart-title">Прогнозирано vs Измерено (Parity Plot · SVG)</div>
+                <svg id="chart-cal-parity-svg" class="eng-svg" role="img" aria-label="Parity Plot"></svg>
+              </div>
+              <div class="chart-box">
+                <div class="chart-title">Остатъци по партиди (Residual Plot · SVG)</div>
+                <svg id="chart-cal-residual-svg" class="eng-svg" role="img" aria-label="Residual Plot"></svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Порта за област на приложимост (Out-of-Domain Gate)</h3>
+              <span class="ep-badge ep-calculated">MAHALANOBIS + BOX</span>
+            </div>
+            <form id="ood-probe-form" class="stack-form">
+              <div class="form-2col">
+                <label><span>Химия на смолата (<code>binder_chemistry</code>)</span>
+                  <select id="ood-binder-chem" class="select">
+                    <option value="PU_2K">PU_2K (калибрирана 2K система)</option>
+                    <option value="PU_1K_MOISTURE">PU_1K_MOISTURE (необучена 1K химия)</option>
+                    <option value="TPU_THERMOPLASTIC">TPU_THERMOPLASTIC (термопласт)</option>
+                  </select>
+                </label>
+                <label><span>Каучукова фамилия (<code>rubber_family</code>)</span>
+                  <select id="ood-rubber-fam" class="select">
+                    <option value="EPDM">EPDM</option>
+                    <option value="SBR">SBR</option>
+                    <option value="RECYCLED_RUBBER">RECYCLED_RUBBER</option>
+                  </select>
+                </label>
+              </div>
+              <div class="form-2col">
+                <label><span>Дозировка PU (<code>binder_phr</code>)</span>
+                  <input id="ood-phr" class="input mono" type="number" step="0.5" value="12.0" />
+                </label>
+                <label><span>Температура (°C)</span>
+                  <input id="ood-temp" class="input mono" type="number" step="1" value="110" />
+                </label>
+              </div>
+              <div class="btn-row">
+                <button id="btn-ood-check" class="btn btn-primary btn-sm" type="submit">Провери област на приложимост</button>
+                <button id="btn-ood-preset-in" class="btn btn-secondary btn-sm" type="button">Тест в обхват (PU_2K · 12 phr)</button>
+                <button id="btn-ood-preset-out" class="btn btn-outline btn-sm" type="button">Тест извън обхват (PU_1K · 24 phr)</button>
+              </div>
+            </form>
+            <div id="ood-verdict-box" class="ood-verdict-box">
+              <div class="muted">Стартирайте калибрация и тествайте кандидат-рецептура за проверка в обхват / извън обхват.</div>
+            </div>
           </div>
         </div>
       </div>

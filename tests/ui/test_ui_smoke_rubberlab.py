@@ -274,13 +274,65 @@ def run_ui_smoke(out_dir: Path) -> None:
                     page.locator("#btn-close-drawer").click()
                     page.locator("#science-drawer").wait_for(state="hidden", timeout=4000)
 
-                    # 7. Zero horizontal overflow at 1440x900
+                    # 7. Slice 5: Switch to LABORATORY mode, ingest lab test, run calibration fit, verify SVG plots & OOD gate
+                    page.locator('.mode-btn[data-set-mode="LABORATORY"]').click()
+                    page.wait_for_function(
+                        "() => document.body.dataset.mode === 'LABORATORY' && document.querySelector('#tab-calibration').classList.contains('active')",
+                        timeout=5000,
+                    )
+                    lab_banner = page.locator("#mode-banner-text").text_content() or ""
+                    assert "LABORATORY" in lab_banner.upper(), f"Expected LABORATORY banner, got {lab_banner!r}"
+
+                    # Ingest a MEASURED lab test
+                    page.locator("#lab-batch-ref").fill("SMOKE-B1")
+                    page.locator("#btn-lab-submit").click()
+                    page.wait_for_function(
+                        "() => (document.querySelector('#lab-tests-tbody')?.textContent || '').includes('SMOKE-B1')",
+                        timeout=6000,
+                    )
+
+                    # Run 1-click DSC calibration fit
+                    page.locator("#btn-cal-demo").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('#cal-status-badge')?.textContent?.trim() === 'VALIDATED_WITHIN_DOMAIN'",
+                        timeout=8000,
+                    )
+                    for cal_svg in ("#chart-cal-parity-svg", "#chart-cal-residual-svg"):
+                        cbbox = page.locator(cal_svg).bounding_box()
+                        assert cbbox and cbbox["width"] > 100 and cbbox["height"] > 60, (
+                            f"Calibration SVG {cal_svg} has invalid bbox: {cbbox}"
+                        )
+                        cprims = page.locator(f"{cal_svg} circle, {cal_svg} line").count()
+                        assert cprims >= 5, f"Calibration SVG {cal_svg} missing primitives ({cprims})"
+
+                    # Trigger OUT_OF_DOMAIN probe
+                    page.locator("#btn-ood-preset-out").click()
+                    page.wait_for_function(
+                        "() => document.querySelector('#ood-status-badge')?.textContent?.trim() === 'OUT_OF_DOMAIN'",
+                        timeout=6000,
+                    )
+                    ov_lab_1440 = page.evaluate(
+                        "() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"
+                    )
+                    assert ov_lab_1440["sw"] <= ov_lab_1440["cw"] + 1, (
+                        f"Horizontal overflow on Lab panel at 1440x900: {ov_lab_1440}"
+                    )
+                    page.screenshot(path=str(out_dir / "ui-1440-lab.png"), full_page=True)
+
+                    # Switch back to EXPLORATION for remaining viewport checks
+                    page.locator('.mode-btn[data-set-mode="EXPLORATION"]').click()
+                    page.wait_for_function(
+                        "() => document.body.dataset.mode === 'EXPLORATION' && document.querySelector('#tab-lab').classList.contains('active')",
+                        timeout=4000,
+                    )
+
+                    # 8. Zero horizontal overflow at 1440x900
                     ov_1440 = page.evaluate(
                         "() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"
                     )
                     assert ov_1440["sw"] <= ov_1440["cw"] + 1, f"Horizontal overflow at 1440x900: {ov_1440}"
 
-                    # 8. Zero horizontal overflow at 1280x800 + screenshot
+                    # 9. Zero horizontal overflow at 1280x800 + screenshot
                     page.set_viewport_size({"width": 1280, "height": 800})
                     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
                     ov_1280 = page.evaluate(
@@ -291,7 +343,7 @@ def run_ui_smoke(out_dir: Path) -> None:
                     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
                     page.screenshot(path=str(out_dir / "ui-1280-overview.png"), full_page=False)
 
-                    # 9. Seamless ?renderer=2d fallback (sole renderer: Canvas2D visible, zero WebGL canvas)
+                    # 10. Seamless ?renderer=2d fallback (sole renderer: Canvas2D visible, zero WebGL canvas)
                     page.goto(base_url + "/?renderer=2d", wait_until="networkidle", timeout=15000)
                     page.wait_for_function(
                         "() => window.__RUBBERLAB_RENDERER_MODE === '2d'",

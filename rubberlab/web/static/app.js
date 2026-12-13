@@ -7,6 +7,7 @@ import {
 } from "./js/charts.js";
 import { ScienceDrawer } from "./js/science_drawer.js";
 import { ModeBannerController } from "./js/mode_banner.js";
+import { LabCalibrationPanel } from "./js/lab_panel.js";
 
 const PRESETS = {
   epdm_40mm_1k: {
@@ -82,6 +83,7 @@ let simSeq = 0;
 let twin3d = null;
 let scienceDrawer = null;
 let modeBanner = null;
+let labPanel = null;
 
 window.__RUBBERLAB_SIM_COUNT = 0;
 
@@ -597,9 +599,32 @@ async function loadAudit() {
   }
 }
 
+function switchTab(target) {
+  document.querySelectorAll(".tab").forEach((t) => {
+    const active = t.dataset.tab === target;
+    t.classList.toggle("active", active);
+    t.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${target}`);
+  });
+  if (target === "calibration" && labPanel) labPanel.load();
+  if (target === "formulations") loadFormulations();
+  if (target === "registry") loadRegistry();
+  if (target === "audit") loadAudit();
+}
+
 async function init() {
   scienceDrawer = new ScienceDrawer({ api, onError: showToast });
-  modeBanner = new ModeBannerController();
+  labPanel = new LabCalibrationPanel({ api, showToast });
+  modeBanner = new ModeBannerController((mode) => {
+    if (mode === "LABORATORY") {
+      switchTab("calibration");
+    } else {
+      const calActive = document.getElementById("tab-calibration")?.classList.contains("active");
+      if (calActive) switchTab("lab");
+    }
+  });
 
   twin3d = new RubberlabTwin3D({
     container: $("twin-viewport"),
@@ -624,18 +649,7 @@ async function init() {
   // Tab switching
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const target = btn.dataset.tab;
-      document.querySelectorAll(".tab").forEach((t) => {
-        const active = t.dataset.tab === target;
-        t.classList.toggle("active", active);
-        t.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      document.querySelectorAll(".tab-panel").forEach((p) => {
-        p.classList.toggle("active", p.id === `tab-${target}`);
-      });
-      if (target === "formulations") loadFormulations();
-      if (target === "registry") loadRegistry();
-      if (target === "audit") loadAudit();
+      switchTab(btn.dataset.tab);
     });
   });
 

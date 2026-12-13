@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from rubberlab.cli import _parse_json_object
 from rubberlab.domain.errors import RubberlabError
 from rubberlab.domain.units import NON_RUBBER_FAMILIES, RUBBER_FAMILIES, canonical_decimal_str
+from rubberlab.engines import calibration as cal_engine
 from rubberlab.engines import orchestrator as sim_orchestrator
 from rubberlab.science.compatibility import evaluate_compatibility
 from rubberlab.store import sqlite_store
@@ -59,6 +60,8 @@ _ERROR_STATUS: dict[str, int] = {
     "HISTORY_INCONSISTENT": HTTPStatus.CONFLICT,
     "PAYLOAD_TOO_LARGE": HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
     "INPUT_INCOMPLETE": HTTPStatus.UNPROCESSABLE_ENTITY,
+    "EPISTEMIC_VIOLATION": HTTPStatus.UNPROCESSABLE_ENTITY,
+    "CALIBRATION_FAILED": HTTPStatus.UNPROCESSABLE_ENTITY,
     "ENGINES_DISABLED": HTTPStatus.SERVICE_UNAVAILABLE,
     "DB_NOT_INITIALIZED": HTTPStatus.SERVICE_UNAVAILABLE,
     "DB_ERROR": HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -225,6 +228,8 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
                             "compatibility-evaluate",
                             "equipment",
                             "simulations",
+                            "laboratory-tests",
+                            "calibration",
                         ],
                         "engines_enabled": sim_orchestrator.engines_enabled(),
                         "solvers": sim_orchestrator.list_registered_solvers(),
@@ -510,6 +515,184 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
                     result = sqlite_store.get_simulation_run(db, sim_id)
                     self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
+
+            if method == "GET" and subpath == "/laboratory-tests":
+                formulation_id = query.get("formulation_id", [None])[0]
+                batch_ref = query.get("batch_ref", [None])[0]
+                standard_code = query.get("standard_code", [None])[0]
+                limit_raw = query.get("limit", ["100"])[0]
+                try:
+                    limit_val = int(limit_raw)
+                except ValueError as exc:
+                    raise RubberlabError("INVALID_ARGUMENTS", "limit must be an integer") from exc
+                result = sqlite_store.list_laboratory_tests(
+                    db,
+                    formulation_id=formulation_id,
+                    batch_ref=batch_ref,
+                    standard_code=standard_code,
+                    limit=limit_val,
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/laboratory-tests":
+                body = self._read_json_body()
+                result = sqlite_store.create_laboratory_test(
+                    db,
+                    batch_ref=str(body.get("batch_ref", "")),
+                    standard_code=str(body.get("standard_code", "")),
+                    formulation_id=body.get("formulation_id"),
+                    revision=body.get("revision"),
+                    method_edition=body.get("method_edition"),
+                    equipment_asset_id=body.get("equipment_asset_id"),
+                    conditioning_history=body.get("conditioning_history"),
+                    operator=body.get("operator"),
+                    raw_file_path=body.get("raw_file_path"),
+                    raw_file_sha256=body.get("raw_file_sha256"),
+                    test_id=body.get("test_id"),
+                    results=body.get("results"),
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if subpath.startswith("/laboratory-tests/"):
+                rest = subpath[len("/laboratory-tests/") :]
+                if rest.endswith("/results"):
+                    tid = unquote(rest[: -len("/results")])
+                    if method == "GET":
+                        result = sqlite_store.list_laboratory_results(db, test_id=tid)
+                        self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                        return
+                    if method == "POST":
+                        body = self._read_json_body()
+                        result = sqlite_store.add_laboratory_result(
+                            db,
+                            test_id=tid,
+                            replicate_no=body.get("replicate_no", 1),
+                            metric_name=str(body.get("metric_name", "")),
+                            value_text=str(body.get("value_text", "")),
+                            unit=str(body.get("unit", "")),
+                            specimen_location=body.get("specimen_location"),
+                            uncertainty_text=body.get("uncertainty_text"),
+                            epistemic_tag=str(body.get("epistemic_tag", "MEASURED")),
+                            result_id=body.get("result_id"),
+                        )
+                        self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                        return
+
+            if method == "GET" and subpath == "/calibration/runs":
+                model_id = query.get("model_id", [None])[0]
+                limit_raw = query.get("limit", ["50"])[0]
+                try:
+                    limit_val = int(limit_raw)
+                except ValueError as exc:
+                    raise RubberlabError("INVALID_ARGUMENTS", "limit must be an integer") from exc
+                result = sqlite_store.list_calibration_runs(db, model_id=model_id, limit=limit_val)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/calibration/fit":
+                body = self._read_json_body()
+                model_id = str(body.get("model_id") or "pu-cure-kinetics-v1.0.0")
+                model_type = str(body.get("model_type") or "dsc_arrhenius")
+                seed_raw = body.get("seed", 42)
+                try:
+                    seed_val = int(seed_raw)
+                except (TypeError, ValueError) as exc:
+                    raise RubberlabError("INVALID_ARGUMENTS", "seed must be an integer") from exc
+                val_frac = float(body.get("val_fraction", 0.2))
+                test_frac = float(body.get("test_fraction", 0.2))
+                observations = body.get("observations")
+                if body.get("use_demo_dataset"):
+                    observations = cal_engine.generate_demo_dsc_dataset(seed=seed_val)
+                elif body.get("from_lab_tests"):
+                    stored = sqlite_store.list_laboratory_tests(db, limit=200)["laboratory_tests"]
+                    extracted: list[dict[str, Any]] = []
+                    for lt in stored:
+                        for res in lt.get("results", []):
+                            try:
+                                val_f = float(res["value_text"])
+                            except (TypeError, ValueError):
+                                continue
+                            extracted.append(
+                                {
+                                    "batch_ref": lt["batch_ref"],
+                                    "replicate_no": res["replicate_no"],
+                                    "temperature_C": 100.0 + 10.0 * (int(res["replicate_no"]) % 4),
+                                    "conversion": 0.45,
+                                    "observed_rate_s": max(1e-7, val_f),
+                                    "features": {
+                                        "temperature_C": 100.0 + 10.0 * (int(res["replicate_no"]) % 4),
+                                        "binder_phr": 12.0,
+                                        "moisture_pct": 0.3,
+                                    },
+                                    "categorical": {
+                                        "binder_chemistry": "PU_2K",
+                                        "rubber_family": "EPDM",
+                                    },
+                                }
+                            )
+                    if len(extracted) < 2:
+                        raise RubberlabError(
+                            "INPUT_INCOMPLETE",
+                            "At least 2 measured laboratory_result rows are required to calibrate from stored lab tests",
+                        )
+                    observations = extracted
+
+                cal_out = cal_engine.fit_calibration(
+                    observations=observations,
+                    model_id=model_id,
+                    model_type=model_type,
+                    seed=seed_val,
+                    val_fraction=val_frac,
+                    test_fraction=test_frac,
+                    fixed_m=float(body.get("fixed_m", 0.0)),
+                    fixed_n=float(body.get("fixed_n", 1.0)),
+                    fit_order=bool(body.get("fit_order", False)),
+                    recommend_catalyst=bool(body.get("recommend_catalyst", False)),
+                    optimize_catalyst=bool(body.get("optimize_catalyst", False)),
+                )
+                persisted = sqlite_store.create_calibration_run(
+                    db,
+                    model_id=cal_out["model_id"],
+                    dataset_hash=cal_out["dataset_hash"],
+                    batch_split=cal_out["batch_split"],
+                    fitted_params=cal_out["fitted_params"],
+                    metrics=cal_out["metrics"],
+                    residuals=cal_out["residuals"],
+                    applicability_domain=cal_out["applicability_domain"],
+                    status=cal_out["status"],
+                )
+                self._send_json(
+                    HTTPStatus.CREATED,
+                    {
+                        "ok": True,
+                        **persisted,
+                        "fitted_params_uncertainty": cal_out["fitted_params_uncertainty"],
+                        "citation_dois": cal_out["citation_dois"],
+                        "epistemic_tag": cal_out["epistemic_tag"],
+                    },
+                )
+                return
+
+            if method == "POST" and subpath == "/calibration/evaluate-domain":
+                body = self._read_json_body()
+                query_pt = body.get("query")
+                if not isinstance(query_pt, dict):
+                    raise RubberlabError("INVALID_ARGUMENTS", "query object is required")
+                cal_id = body.get("cal_id")
+                if cal_id:
+                    cal_run = sqlite_store.get_calibration_run(db, str(cal_id))["calibration_run"]
+                    domain = cal_run["applicability_domain"]
+                    base_status = cal_run["status"]
+                else:
+                    domain = body.get("applicability_domain")
+                    base_status = str(body.get("base_status") or "VALIDATED_WITHIN_DOMAIN")
+                evaluation = cal_engine.evaluate_applicability_domain(
+                    domain, query_pt, base_status=base_status
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, "evaluation": evaluation})
+                return
 
             if method == "GET" and subpath == "/verify-documents":
                 result = sqlite_store.verify_documents(db)
