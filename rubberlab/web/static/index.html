@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RUBBERLAB — Интерактивна лаборатория за каучук и PU рецептури</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body data-mode="EXPLORATION" data-lang="bg">
+  <!-- Persistent Operating Mode Banner (Spec 0.1 & 1.4) -->
+  <div id="mode-banner" class="mode-banner mode-exploration" role="status" aria-live="polite">
+    <div class="mode-banner-inner">
+      <span class="mode-dot" aria-hidden="true"></span>
+      <span id="mode-banner-text" data-i18n="banner_exploration">
+        РЕЖИМ ИЗСЛЕДВАНЕ (EXPLORATION) · ИЛЮСТРАТИВНО · ЛАБОРАТОРЕН СИМУЛАТОР — НЕ Е ЗА ПРОИЗВОДСТВО
+      </span>
+      <span class="ep-badge ep-illustrative" id="mode-banner-badge">ИЛЮСТРАТИВНО</span>
+    </div>
+  </div>
+
+  <!-- Top Navigation & Mode Switcher -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">RL</div>
+      <div>
+        <div class="brand-title">RUBBERLAB</div>
+        <div class="brand-sub" data-i18n="brand_sub">Индустриална лаборатория за EPDM/SBR/PU · Точен Decimal · Fail-Closed</div>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Основна навигация">
+      <button class="tab active" data-tab="lab" role="tab" aria-selected="true" data-i18n="tab_lab">Интерактивна лаборатория</button>
+      <button class="tab" data-tab="formulations" role="tab" aria-selected="false" data-i18n="tab_formulations">Рецептури</button>
+      <button class="tab" data-tab="registry" role="tab" aria-selected="false" data-i18n="tab_registry">Регистър и проследимост</button>
+      <button class="tab" data-tab="audit" role="tab" aria-selected="false" data-i18n="tab_audit">Съвместимост и одит</button>
+    </nav>
+
+    <div class="topbar-controls">
+      <div class="mode-switcher" role="group" aria-label="Режим на работа">
+        <button class="mode-btn active" data-set-mode="EXPLORATION" data-i18n="mode_exploration">Изследване</button>
+        <button class="mode-btn" data-set-mode="ENGINEERING" data-i18n="mode_engineering">Инженерен</button>
+        <button class="mode-btn" data-set-mode="LABORATORY" data-i18n="mode_laboratory">Лабораторен</button>
+      </div>
+      <button id="btn-science-drawer" class="btn btn-outline btn-sm" type="button" data-i18n="btn_science">
+        Научна база (16 CID · 23 DOI)
+      </button>
+      <button id="btn-lang-toggle" class="btn btn-ghost btn-sm mono" type="button" title="Превключи BG / EN">BG / EN</button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast hidden" role="alert"></div>
+
+  <main class="main">
+    <!-- TAB 1: INTERACTIVE LAB (DEFAULT STARTUP IN EXPLORATION MODE) -->
+    <section id="tab-lab" class="tab-panel active">
+      <!-- 4 Instant Bulgarian Lab Presets -->
+      <div class="presets-bar card">
+        <div class="presets-head">
+          <div>
+            <h1 class="section-title" data-i18n="presets_title">Бързи лабораторни пресети (готови за тест)</h1>
+            <p class="muted" data-i18n="presets_sub">Изберете сценарий и плъзнете параметрите по-долу — промените в работния прозорец, гелирането и CO2 риска се обновяват мигновено.</p>
+          </div>
+          <div class="presets-meta">
+            <span id="db-pill" class="db-pill mono">база: —</span>
+            <button id="btn-reset-baseline" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_reset_base">Върни към базата</button>
+          </div>
+        </div>
+        <div id="preset-cards" class="preset-grid">
+          <button class="preset-card active" data-preset="epdm_40mm_1k" type="button">
+            <div class="preset-top">
+              <span class="preset-num mono">01</span>
+              <span class="ep-badge ep-illustrative">1K ВЛАГА</span>
+            </div>
+            <div class="preset-name">EPDM 40mm 1K детска плоча</div>
+            <div class="preset-desc">100% EPDM · 10% PU · 40 mm · 60°C · 0.35% H2O</div>
+          </button>
+          <button class="preset-card" data-preset="sbr_20mm_2k" type="button">
+            <div class="preset-top">
+              <span class="preset-num mono">02</span>
+              <span class="ep-badge ep-calculated">2K ГОРЕЩО</span>
+            </div>
+            <div class="preset-name">SBR 20mm 2K горещо пресоване</div>
+            <div class="preset-desc">100% SBR · 8.5% PU · 20 mm · 125°C · 0.20% H2O</div>
+          </button>
+          <button class="preset-card" data-preset="wet_granule_co2" type="button">
+            <div class="preset-top">
+              <span class="preset-num mono">03</span>
+              <span class="ep-badge ep-danger">CO2 ТЕСТ</span>
+            </div>
+            <div class="preset-name">Влажен гранулат 1.2% H2O — тест за CO2 мехури</div>
+            <div class="preset-desc">EPDM/SBR · 10% 2K PU · 1.2% H2O · висок риск от мехури</div>
+          </button>
+          <button class="preset-card" data-preset="cold_hall_viscous" type="button">
+            <div class="preset-top">
+              <span class="preset-num mono">04</span>
+              <span class="ep-badge ep-warn">СТУДЕНА ЗАЛА</span>
+            </div>
+            <div class="preset-name">Студена зала 12°C / висок вискозитет</div>
+            <div class="preset-desc">12°C смес · 4200 mPa·s · бавно омокряне и дълго втвърдяване</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Engineering Mode Fail-Closed Notice (Visible when in ENGINEERING mode) -->
+      <div id="eng-gate-notice" class="alert-banner alert-engineering hidden">
+        <strong data-i18n="eng_notice_title">ИНЖЕНЕРЕН РЕЖИМ (FAIL-CLOSED):</strong>
+        <span data-i18n="eng_notice_body">Прогнозите без измерени TDS/SDS/CoA данни за конкретната партида са блокирани за производство (PRODUCTION: BLOCKED). Илюстративните плъзгачи остават маркирани като ИЛЮСТРАТИВНО.</span>
+      </div>
+
+      <!-- Main Lab Grid: Left = What-If Sliders, Right = 5-Block Bulgarian Lab Forecast Protocol -->
+      <div class="lab-grid">
+        <!-- LEFT: WHAT-IF SLIDERS -->
+        <aside class="card whatif-panel">
+          <div class="card-head">
+            <h2 data-i18n="whatif_title">Какво ще стане, ако...?</h2>
+            <span class="ep-badge ep-illustrative" id="whatif-tag">ИЛЮСТРАТИВНО</span>
+          </div>
+
+          <div class="slider-list">
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-platen-temp" data-i18n="sl_platen_temp">Температура на плочата / матрицата</label>
+                <span class="mono val-chip"><span id="val-platen-temp">60</span> °C</span>
+              </div>
+              <input id="sl-platen-temp" type="range" min="20" max="160" step="1" value="60" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-mix-temp" data-i18n="sl_mix_temp">Начална температура на сместа</label>
+                <span class="mono val-chip"><span id="val-mix-temp">22</span> °C</span>
+              </div>
+              <input id="sl-mix-temp" type="range" min="10" max="45" step="1" value="22" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-press-time" data-i18n="sl_press_time">Време на пресоване</label>
+                <span class="mono val-chip"><span id="val-press-time">18</span> мин</span>
+              </div>
+              <input id="sl-press-time" type="range" min="3" max="45" step="1" value="18" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-hyd-pressure" data-i18n="sl_hyd_pressure">Хидравлично налягане (цилиндър)</label>
+                <span class="mono val-chip"><span id="val-hyd-pressure">120</span> bar</span>
+              </div>
+              <input id="sl-hyd-pressure" type="range" min="40" max="220" step="5" value="120" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-pu-pct" data-i18n="sl_pu_pct">Съдържание на PU смола (% от каучука)</label>
+                <span class="mono val-chip"><span id="val-pu-pct">10.0</span> %</span>
+              </div>
+              <input id="sl-pu-pct" type="range" min="4" max="20" step="0.5" value="10" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-epdm-share" data-i18n="sl_epdm_share">Съотношение EPDM : SBR</label>
+                <span class="mono val-chip"><span id="val-epdm-share">100</span>% / <span id="val-sbr-share">0</span>%</span>
+              </div>
+              <input id="sl-epdm-share" type="range" min="0" max="100" step="5" value="100" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-viscosity" data-i18n="sl_viscosity">Начален вискозитет на смолата</label>
+                <span class="mono val-chip"><span id="val-viscosity">1800</span> mPa·s</span>
+              </div>
+              <input id="sl-viscosity" type="range" min="500" max="6000" step="100" value="1800" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-moisture" data-i18n="sl_moisture">Влажност на гранулата (% H2O)</label>
+                <span class="mono val-chip"><span id="val-moisture">0.35</span> %</span>
+              </div>
+              <input id="sl-moisture" type="range" min="0.05" max="2.00" step="0.05" value="0.35" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-thickness" data-i18n="sl_thickness">Дебелина на плочата</label>
+                <span class="mono val-chip"><span id="val-thickness">40</span> mm</span>
+              </div>
+              <input id="sl-thickness" type="range" min="10" max="80" step="2" value="40" />
+            </div>
+
+            <div class="slider-item">
+              <div class="slider-label">
+                <label for="sl-rpm" data-i18n="sl_rpm">Смесване (миксер)</label>
+                <span class="mono val-chip"><span id="val-rpm">55</span> RPM</span>
+              </div>
+              <input id="sl-rpm" type="range" min="20" max="120" step="5" value="55" />
+            </div>
+          </div>
+
+          <div class="binder-type-box">
+            <label for="sel-binder-type" data-i18n="lbl_binder_sys">Тип свързваща система</label>
+            <select id="sel-binder-type" class="select">
+              <option value="PU_1K_MOISTURE">1K PU (влаговтвърдяваща)</option>
+              <option value="PU_2K_NCO_OH">2K PU (NCO : OH реактивна)</option>
+              <option value="UNKNOWN">НЕИЗВЕСТНА (UNKNOWN)</option>
+            </select>
+          </div>
+        </aside>
+
+        <!-- RIGHT: 5-BLOCK BULGARIAN LAB FORECAST PROTOCOL -->
+        <div class="protocol-stack">
+          <!-- DELTA STRIP: БАЗА vs ПРОМЯНА -->
+          <div class="card delta-strip">
+            <div class="card-head">
+              <h2 data-i18n="delta_title">База vs Промяна (моментен ефект)</h2>
+              <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО · &lt;150ms</span>
+            </div>
+            <div class="delta-grid" id="delta-grid">
+              <div class="delta-cell">
+                <div class="delta-label">Работен прозорец</div>
+                <div class="delta-val mono" id="d-potlife">—</div>
+                <div class="delta-diff mono" id="d-potlife-diff">База</div>
+              </div>
+              <div class="delta-cell">
+                <div class="delta-label">Гелиране t_gel</div>
+                <div class="delta-val mono" id="d-tgel">—</div>
+                <div class="delta-diff mono" id="d-tgel-diff">База</div>
+              </div>
+              <div class="delta-cell">
+                <div class="delta-label">Ядро втвърдяване</div>
+                <div class="delta-val mono" id="d-core-cure">—</div>
+                <div class="delta-diff mono" id="d-core-cure-diff">База</div>
+              </div>
+              <div class="delta-cell">
+                <div class="delta-label">Филм смола</div>
+                <div class="delta-val mono" id="d-film">—</div>
+                <div class="delta-diff mono" id="d-film-diff">База</div>
+              </div>
+              <div class="delta-cell">
+                <div class="delta-label">Риск CO2 мехури</div>
+                <div class="delta-val mono" id="d-co2">—</div>
+                <div class="delta-diff mono" id="d-co2-diff">База</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BLOCK 1: КАКВО ДА ОЧАКВАТЕ -->
+          <div class="card">
+            <div class="card-head">
+              <h2>1. <span data-i18n="blk1_title">Какво да очаквате (Лабораторен прогнозен протокол)</span></h2>
+              <button class="ep-badge ep-illustrative clickable-badge" type="button" data-open-science="PU_CURE_KINETICS">ИЛЮСТРАТИВНО · Източници</button>
+            </div>
+            <p id="exec-summary" class="exec-summary">—</p>
+          </div>
+
+          <!-- BLOCK 2: КОГА И КАК ПРОТИЧА РЕАКЦИЯТА -->
+          <div class="card">
+            <div class="card-head">
+              <h2>2. <span data-i18n="blk2_title">Кога и как протича реакцията</span></h2>
+              <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО</span>
+            </div>
+            <div id="reaction-timeline" class="timeline-track"></div>
+            <div id="core-lag-note" class="lag-note muted"></div>
+          </div>
+
+          <!-- BLOCK 3: ЧИСТИ KPI КАРТИ -->
+          <div class="kpi-4-grid">
+            <div class="kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Температури (5 слоя)</span>
+                <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО</span>
+              </div>
+              <div class="kpi-main mono" id="kpi-temps-main">—</div>
+              <div class="kpi-sub mono" id="kpi-temps-sub">Плоча · Матрица · Повърхност · Ядро</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Налягане (Хидр. vs Плоча)</span>
+                <span class="ep-badge ep-calculated">ИЗЧИСЛЕНО</span>
+              </div>
+              <div class="kpi-main mono" id="kpi-press-main">—</div>
+              <div class="kpi-sub mono" id="kpi-press-sub">Спец. 11.3: реално върху плочата</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Вискозитет и прозорец</span>
+                <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО</span>
+              </div>
+              <div class="kpi-main mono" id="kpi-visc-main">—</div>
+              <div class="kpi-sub mono" id="kpi-visc-sub">Начален → при пресоване</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-head">
+                <span class="kpi-label">Покритие и съотношение</span>
+                <span class="ep-badge ep-calculated">ИЗЧИСЛЕНО</span>
+              </div>
+              <div class="kpi-main mono" id="kpi-coat-main">—</div>
+              <div class="kpi-sub mono" id="kpi-coat-sub">Среден смолен филм (µm) · phr</div>
+            </div>
+          </div>
+
+          <!-- BLOCK 4: 2D INTERACTIVE CANVAS -->
+          <div class="card">
+            <div class="card-head">
+              <h2>3. <span data-i18n="blk3_title">Интерактивна 2D схема: Смесване → Пресоване → Ядро на плочата</span></h2>
+              <span class="ep-badge ep-illustrative">ИЛЮСТРАТИВНО · 2D CANVAS</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="process-canvas" width="900" height="250"></canvas>
+            </div>
+          </div>
+
+          <!-- BLOCK 5: УМНИ ПРЕДУПРЕЖДЕНИЯ НА БЪЛГАРСКИ -->
+          <div class="card">
+            <div class="card-head">
+              <h2>4. <span data-i18n="blk4_title">Умни предупреждения и безопасност (GHS / CO2 / Ядро)</span></h2>
+              <button class="ep-badge ep-calculated clickable-badge" type="button" data-open-science="PU_BINDER">ИЗЧИСЛЕНО · PubChem GHS</button>
+            </div>
+            <div id="smart-alerts" class="alerts-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: FORMULATIONS (DECIMAL CORE) -->
+    <section id="tab-formulations" class="tab-panel">
+      <div class="card toolbar-row">
+        <div>
+          <h1 class="section-title">Рецептури (Точен 28-цифрен Decimal · Неизменяеми ревизии)</h1>
+          <p class="muted">Всички формулации са обвързани с одитен дневник и Fail-Closed готовност за производство.</p>
+        </div>
+        <div class="btn-row">
+          <button id="btn-import-ref" class="btn btn-primary" type="button">Импорт 110 kg референтна</button>
+          <button id="btn-refresh-formulations" class="btn btn-secondary" type="button">Обнови</button>
+        </div>
+      </div>
+
+      <div class="two-col-grid">
+        <div class="card">
+          <div class="card-head">
+            <h3>Списък рецептури</h3>
+            <span id="formulation-count" class="count-badge mono">0</span>
+          </div>
+          <div id="formulation-list" class="list-stack"></div>
+        </div>
+
+        <div class="card" id="formulation-detail-card">
+          <div class="card-head">
+            <h3 id="det-fid" class="mono">Изберете рецептура</h3>
+            <span id="det-readiness" class="ep-badge ep-danger">ПРОИЗВОДСТВО: BLOCKED</span>
+          </div>
+          <div id="det-body" class="det-body">
+            <p class="muted">Изберете рецептура отляво или импортирайте 110 kg референтната партида (RL-EPDM-SBR-001).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: REGISTRY & TURN 7 TRACEABILITY -->
+    <section id="tab-registry" class="tab-panel">
+      <div class="card toolbar-row">
+        <div>
+          <h1 class="section-title">Регистър на материали, свойства и проследимост (Turn 7)</h1>
+          <p class="muted">TDS/SDS/CoA документи с SHA-256 проверка, входящ контрол на партиди и двупосочно проследяване (where-used).</p>
+        </div>
+        <div class="btn-row">
+          <button id="btn-verify-docs" class="btn btn-secondary" type="button">Провери SHA-256 документи</button>
+          <button id="btn-refresh-registry" class="btn btn-primary" type="button">Обнови регистъра</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Търсене по проследимост (<code>/api/v1/trace/{type}/{id}</code>)</h3>
+        </div>
+        <form id="trace-form" class="inline-form">
+          <select id="trace-type" class="select">
+            <option value="formulation">Рецептура (formulation)</option>
+            <option value="document">Документ (document)</option>
+            <option value="grade">Марка (grade)</option>
+            <option value="lot">Партида (lot)</option>
+            <option value="supplier">Доставчик (supplier)</option>
+          </select>
+          <input id="trace-id" class="input mono" type="text" placeholder="напр. RL-EPDM-SBR-001" value="RL-EPDM-SBR-001" />
+          <button class="btn btn-primary" type="submit">Проследи</button>
+        </form>
+        <pre id="trace-output" class="code-box mono">Въведете ID и натиснете „Проследи“.</pre>
+      </div>
+
+      <div class="two-col-grid">
+        <div class="card">
+          <div class="card-head">
+            <h3>Документи, Марки и Партиди</h3>
+            <span id="reg-counts" class="muted mono">—</span>
+          </div>
+          <div id="registry-summary" class="list-stack"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>Входящ контрол и свойства на материалите</h3>
+          </div>
+          <div id="inspections-summary" class="list-stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: COMPATIBILITY & AUDIT -->
+    <section id="tab-audit" class="tab-panel">
+      <div class="two-col-grid">
+        <div class="card">
+          <div class="card-head">
+            <h3>Проверка за съвместимост и GHS (<code>/api/v1/compatibility/evaluate</code>)</h3>
+            <span class="ep-badge ep-calculated">ИЗЧИСЛЕНО</span>
+          </div>
+          <form id="compat-form" class="stack-form">
+            <label>Фамилии (разделени със запетая)
+              <input id="compat-families" class="input mono" value="EPDM, SBR, PU_BINDER" />
+            </label>
+            <label>Свързваща система
+              <select id="compat-binder" class="select">
+                <option value="PU_1K_MOISTURE">PU_1K_MOISTURE (1K влага)</option>
+                <option value="PU_2K_NCO_OH">PU_2K_NCO_OH (2K NCO:OH)</option>
+                <option value="TPU_THERMOPLASTIC">TPU_THERMOPLASTIC (термопласт)</option>
+                <option value="UNKNOWN">UNKNOWN</option>
+              </select>
+            </label>
+            <label>Влажност на гранулата (% H2O)
+              <input id="compat-moisture" class="input mono" value="0.35" />
+            </label>
+            <button class="btn btn-primary" type="submit">Оцени съвместимост</button>
+          </form>
+          <div id="compat-result" class="alerts-list" style="margin-top:12px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Неизменяем одитен дневник</h3>
+            <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" type="button">Обнови</button>
+          </div>
+          <div id="audit-list" class="list-stack"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- CLICKABLE PUBCHEM & OPENALEX PROVENANCE DRAWER -->
+  <aside id="science-drawer" class="drawer hidden" aria-label="Научна база данни и източници">
+    <div class="drawer-head">
+      <div>
+        <h2>Научна база (PubChem CID · OpenAlex DOI)</h2>
+        <p class="muted">Tier-4 референтни данни — НЕ заместват TDS/SDS/CoA сертификатите на доставчика (Spec 0.1 &amp; 2.3).</p>
+      </div>
+      <button id="btn-close-drawer" class="btn btn-ghost" type="button">✕ Затвори</button>
+    </div>
+    <div class="drawer-tabs">
+      <button class="drawer-tab active" data-drawer-tab="substances" type="button">PubChem Вещества (<span id="pubchem-count">16</span>)</button>
+      <button class="drawer-tab" data-drawer-tab="citations" type="button">OpenAlex Статии (<span id="openalex-count">23</span>)</button>
+    </div>
+    <div id="drawer-substances" class="drawer-body"></div>
+    <div id="drawer-citations" class="drawer-body hidden"></div>
+  </aside>
+
+  <script src="/static/process2d.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

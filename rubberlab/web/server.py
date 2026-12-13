@@ -1,0 +1,461 @@
+"""Zero-dependency hardened HTTP API (/api/v1/* + legacy /api/* aliases) and static UI server for RUBBERLAB."""
+
+from __future__ import annotations
+
+import mimetypes
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+from rubberlab.cli import _parse_json_object, _render_json
+from rubberlab.domain.errors import RubberlabError
+from rubberlab.domain.units import NON_RUBBER_FAMILIES, RUBBER_FAMILIES
+from rubberlab.science.compatibility import evaluate_compatibility
+from rubberlab.store import sqlite_store
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB hard cap
+
+_ERROR_STATUS: dict[str, int] = {
+    "NOT_FOUND": HTTPStatus.NOT_FOUND,
+    "FILE_NOT_FOUND": HTTPStatus.NOT_FOUND,
+    "ALREADY_EXISTS": HTTPStatus.CONFLICT,
+    "DUPLICATE_GRADE": HTTPStatus.CONFLICT,
+    "DUPLICATE_LOT": HTTPStatus.CONFLICT,
+    "HISTORY_INCONSISTENT": HTTPStatus.CONFLICT,
+    "PAYLOAD_TOO_LARGE": HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+    "INPUT_INCOMPLETE": HTTPStatus.UNPROCESSABLE_ENTITY,
+    "DB_NOT_INITIALIZED": HTTPStatus.SERVICE_UNAVAILABLE,
+    "DB_ERROR": HTTPStatus.INTERNAL_SERVER_ERROR,
+}
+
+
+class RubberlabHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, server_address: tuple[str, int], db_path: Path) -> None:
+        self.db_path = db_path
+        super().__init__(server_address, RubberlabRequestHandler)
+
+
+class RubberlabRequestHandler(BaseHTTPRequestHandler):
+    server: RubberlabHTTPServer
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        # Quiet by default during tests and automated runs.
+        pass
+
+    def _send_bytes(self, status: int, content_type: str, data: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+        self.wfile.flush()
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        body = (_render_json(payload) + "\n").encode("utf-8")
+        self._send_bytes(status, "application/json; charset=utf-8", body)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length_header = self.headers.get("Content-Length")
+        if not length_header:
+            return {}
+        try:
+            length = int(length_header)
+        except ValueError as exc:
+            raise RubberlabError("INVALID_JSON", "Invalid Content-Length header") from exc
+        if length < 0:
+            raise RubberlabError("INVALID_JSON", "Negative Content-Length header")
+        if length > MAX_BODY_BYTES:
+            # Drain bounded bytes so Windows TCP does not send RST before client reads 413
+            to_drain = min(length, MAX_BODY_BYTES + 262144)
+            remaining = to_drain
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            self.close_connection = True
+            raise RubberlabError(
+                "PAYLOAD_TOO_LARGE",
+                f"Request body exceeds maximum allowed size of {MAX_BODY_BYTES} bytes",
+            )
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        if len(raw) > MAX_BODY_BYTES:
+            raise RubberlabError(
+                "PAYLOAD_TOO_LARGE",
+                f"Request body exceeds maximum allowed size of {MAX_BODY_BYTES} bytes",
+            )
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise RubberlabError("INVALID_JSON", f"Request body is not valid UTF-8: {exc}") from exc
+        return _parse_json_object(text)
+
+    def _serve_static(self, rel_path: str) -> None:
+        decoded = unquote(rel_path).replace("\\", "/")
+        if "\x00" in decoded or decoded.startswith("/") or decoded.startswith("~"):
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": {"code": "NOT_FOUND", "message": "Static asset not found"}},
+            )
+            return
+        parts = [p for p in decoded.split("/") if p]
+        if not parts or any(p in (".", "..") or ":" in p for p in parts):
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": {"code": "NOT_FOUND", "message": "Static asset not found"}},
+            )
+            return
+
+        static_root = STATIC_DIR.resolve()
+        try:
+            target = (static_root.joinpath(*parts)).resolve()
+        except (OSError, ValueError):
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": {"code": "NOT_FOUND", "message": "Static asset not found"}},
+            )
+            return
+
+        if not target.is_relative_to(static_root) or not target.is_file():
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": {"code": "NOT_FOUND", "message": "Static asset not found"}},
+            )
+            return
+
+        mime, _ = mimetypes.guess_type(str(target))
+        if target.suffix.lower() in (".js", ".mjs"):
+            content_type = "application/javascript; charset=utf-8"
+        elif target.suffix.lower() == ".css":
+            content_type = "text/css; charset=utf-8"
+        elif target.suffix.lower() == ".svg":
+            content_type = "image/svg+xml; charset=utf-8"
+        else:
+            content_type = mime or "application/octet-stream"
+            if content_type.startswith("text/") or content_type == "application/javascript":
+                content_type += "; charset=utf-8"
+        self._send_bytes(HTTPStatus.OK, content_type, target.read_bytes())
+
+    def _normalize_api_subpath(self, raw_path: str) -> str:
+        if raw_path.startswith("/api/v1/"):
+            return raw_path[len("/api/v1") :]
+        if raw_path == "/api/v1":
+            return "/"
+        if raw_path.startswith("/api/"):
+            return raw_path[len("/api") :]
+        return raw_path
+
+    def _ensure_science_seeded(self, db: Path) -> None:
+        res = sqlite_store.list_chemical_references(db)
+        if res["count"] == 0:
+            sqlite_store.seed_scientific_references(db)
+
+    def _handle_api(self, method: str) -> None:
+        parsed = urlparse(self.path)
+        subpath = self._normalize_api_subpath(parsed.path)
+        query = parse_qs(parsed.query)
+        db = self.server.db_path
+
+        try:
+            if method == "GET" and subpath == "/meta":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "api_version": "v1",
+                        "db": str(db),
+                        "rubber_families": sorted(RUBBER_FAMILIES),
+                        "non_rubber_families": sorted(NON_RUBBER_FAMILIES),
+                        "units": ["kg", "g", "t", "lb", "phr", "fraction_of_rubber"],
+                        "operating_modes": ["EXPLORATION", "ENGINEERING", "LABORATORY"],
+                        "default_operating_mode": "EXPLORATION",
+                        "default_language": "bg",
+                        "capabilities": [
+                            "trace",
+                            "where-used",
+                            "material-properties",
+                            "incoming-inspections",
+                            "science-substances",
+                            "science-citations",
+                            "compatibility-evaluate",
+                        ],
+                    },
+                )
+                return
+
+            if method == "POST" and subpath == "/init-db":
+                result = sqlite_store.init_db(db)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/import-reference":
+                result = sqlite_store.import_reference(db)
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/formulations":
+                result = sqlite_store.list_formulations(db)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/formulations":
+                body = self._read_json_body()
+                result = sqlite_store.create_formulation(db, body)
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if subpath.startswith("/formulations/"):
+                rest = subpath[len("/formulations/") :]
+                if method == "POST" and rest.endswith("/revise"):
+                    fid = unquote(rest[: -len("/revise")])
+                    body = self._read_json_body()
+                    sets = body.get("sets") or []
+                    grades = body.get("grades") or []
+                    lots = body.get("lots") or []
+                    reason = body.get("reason")
+                    if not isinstance(sets, list) or not isinstance(grades, list) or not isinstance(lots, list):
+                        raise RubberlabError("INVALID_ARGUMENTS", "sets, grades, and lots must be lists")
+                    result = sqlite_store.revise_formulation(
+                        db_path=db,
+                        formulation_id=fid,
+                        set_specs=[str(x) for x in sets],
+                        grade_specs=[str(x) for x in grades],
+                        lot_specs=[str(x) for x in lots],
+                        reason=reason if isinstance(reason, str) else None,
+                    )
+                    self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                    return
+
+                if method == "GET" and "/" not in rest:
+                    fid = unquote(rest)
+                    rev: int | None = None
+                    if "revision" in query and query["revision"]:
+                        try:
+                            rev = int(query["revision"][0])
+                        except ValueError as exc:
+                            raise RubberlabError("INVALID_ARGUMENTS", "revision must be an integer") from exc
+                        if rev < 1:
+                            raise RubberlabError("INVALID_ARGUMENTS", "revision must be >= 1")
+                    snapshot = sqlite_store.get_formulation_detail_snapshot(db, fid, rev)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **snapshot})
+                    return
+
+            if method == "GET" and subpath.startswith("/trace/"):
+                rest = subpath[len("/trace/") :]
+                parts = rest.split("/", 1)
+                if len(parts) == 2 and parts[0] and parts[1]:
+                    entity_type = unquote(parts[0])
+                    entity_id = unquote(parts[1])
+                    result = sqlite_store.trace_entity(db, entity_type, entity_id)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    return
+
+            if method == "GET" and subpath == "/registry":
+                result = sqlite_store.list_registry(db)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/documents":
+                body = self._read_json_body()
+                result = sqlite_store.add_document(
+                    db_path=db,
+                    doc_id=body.get("doc_id", ""),
+                    doc_type=body.get("type", ""),
+                    supplier_name=body.get("supplier", ""),
+                    title=body.get("title", ""),
+                    revision=body.get("revision", ""),
+                    file_path=Path(str(body.get("file_path", ""))),
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/grades":
+                body = self._read_json_body()
+                sds = body.get("sds_doc_id")
+                result = sqlite_store.add_grade(
+                    db_path=db,
+                    grade_id=body.get("grade_id", ""),
+                    family=body.get("family", ""),
+                    supplier_name=body.get("supplier", ""),
+                    grade_code=body.get("grade_code", ""),
+                    tds_doc_id=body.get("tds_doc_id", ""),
+                    sds_doc_id=sds if sds not in (None, "") else None,
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/lots":
+                body = self._read_json_body()
+                coa = body.get("coa_doc_id")
+                result = sqlite_store.add_lot(
+                    db_path=db,
+                    lot_id=body.get("lot_id", ""),
+                    grade_id=body.get("grade_id", ""),
+                    supplier_lot=body.get("supplier_lot", ""),
+                    coa_doc_id=coa if coa not in (None, "") else None,
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/material-properties":
+                grade_id = query.get("grade_id", [None])[0]
+                lot_id = query.get("lot_id", [None])[0]
+                result = sqlite_store.list_material_properties(db, grade_id=grade_id, lot_id=lot_id)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/material-properties":
+                body = self._read_json_body()
+                result = sqlite_store.add_material_property(
+                    db_path=db,
+                    property_value_id=body.get("property_value_id", ""),
+                    grade_id=body.get("grade_id"),
+                    lot_id=body.get("lot_id"),
+                    property_name=body.get("property_name", ""),
+                    value_text=str(body.get("value_text", "")),
+                    unit=body.get("unit", ""),
+                    source_type=body.get("source_type", ""),
+                    source_document_id=body.get("source_document_id", ""),
+                    unit_system=body.get("unit_system", "SI"),
+                    test_method=body.get("test_method"),
+                    test_conditions=body.get("test_conditions"),
+                    source_page=body.get("source_page"),
+                    effective_date=body.get("effective_date"),
+                    expiry_date=body.get("expiry_date"),
+                    uncertainty=body.get("uncertainty"),
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/incoming-inspections":
+                lot_id = query.get("lot_id", [None])[0]
+                result = sqlite_store.list_incoming_inspections(db, lot_id=lot_id)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/incoming-inspections":
+                body = self._read_json_body()
+                result = sqlite_store.add_incoming_inspection(
+                    db_path=db,
+                    inspection_id=body.get("inspection_id", ""),
+                    lot_id=body.get("lot_id", ""),
+                    moisture_pct=body.get("moisture_pct"),
+                    bulk_density_kg_m3=body.get("bulk_density_kg_m3"),
+                    true_density_kg_m3=body.get("true_density_kg_m3"),
+                    psd=body.get("psd"),
+                    contamination=body.get("contamination"),
+                    test_method=body.get("test_method"),
+                    measured_at=body.get("measured_at"),
+                    inspector=body.get("inspector"),
+                    disposition=body.get("disposition", "QUARANTINED"),
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/science/substances":
+                self._ensure_science_seeded(db)
+                family = query.get("family", [None])[0]
+                result = sqlite_store.list_chemical_references(db, material_family=family)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/science/citations":
+                self._ensure_science_seeded(db)
+                topic = query.get("topic", [None])[0]
+                result = sqlite_store.list_literature_citations(db, topic=topic)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/science/seed":
+                result = sqlite_store.seed_scientific_references(db)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "POST" and subpath == "/compatibility/evaluate":
+                body = self._read_json_body()
+                result = evaluate_compatibility(
+                    families=body.get("families") or [],
+                    binder_system_type=body.get("binder_system_type", "UNKNOWN"),
+                    process_route=body.get("process_route"),
+                    moisture_pct=body.get("moisture_pct"),
+                    has_sds=bool(body.get("has_sds", False)),
+                    recommend_catalyst=bool(body.get("recommend_catalyst", False)),
+                    optimize_catalyst=bool(body.get("optimize_catalyst", False)),
+                    recycled_inspected=bool(body.get("recycled_inspected", False)),
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/verify-documents":
+                result = sqlite_store.verify_documents(db)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            if method == "GET" and subpath == "/audit":
+                result = sqlite_store.list_audit_events(db)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": {"code": "NOT_FOUND", "message": f"Unknown route: {method} {parsed.path}"}},
+            )
+        except RubberlabError as exc:
+            status = _ERROR_STATUS.get(exc.code, HTTPStatus.BAD_REQUEST)
+            self._send_json(
+                status,
+                {"ok": False, "error": {"code": exc.code, "message": exc.message}},
+            )
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {
+                    "ok": False,
+                    "error": {
+                        "code": "INTERNAL_ERROR",
+                        "message": f"{type(exc).__name__}: {exc}",
+                    },
+                },
+            )
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path == "/" or path == "/index.html":
+            self._serve_static("index.html")
+            return
+        if path.startswith("/static/"):
+            self._serve_static(path[len("/static/") :])
+            return
+        if path.startswith("/api/"):
+            self._handle_api("GET")
+            return
+        self._send_json(
+            HTTPStatus.NOT_FOUND,
+            {"ok": False, "error": {"code": "NOT_FOUND", "message": f"Not found: {path}"}},
+        )
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path.startswith("/api/"):
+            self._handle_api("POST")
+            return
+        self._send_json(
+            HTTPStatus.NOT_FOUND,
+            {"ok": False, "error": {"code": "NOT_FOUND", "message": f"Not found: {path}"}},
+        )
+
+
+def create_server(db_path: Path, host: str = "127.0.0.1", port: int = 8765) -> RubberlabHTTPServer:
+    return RubberlabHTTPServer((host, port), db_path)

@@ -22,9 +22,9 @@ class TestSqliteStore(unittest.TestCase):
         self.db = Path(self._tmp.name) / "test.db"
 
     def test_migration_applied_once_only(self):
-        first = sqlite_store.init_db(self.db)
+        expected_all = [p.name for p in sqlite_store._expected_migration_files()]
         self.assertEqual(
-            first["applied_migrations"],
+            expected_all[:5],
             [
                 "0001_init.sql",
                 "0002_history_guards.sql",
@@ -33,6 +33,8 @@ class TestSqliteStore(unittest.TestCase):
                 "0005_document_link_guards.sql",
             ],
         )
+        first = sqlite_store.init_db(self.db)
+        self.assertEqual(first["applied_migrations"], expected_all)
 
         second = sqlite_store.init_db(self.db)
         self.assertEqual(second["applied_migrations"], [])
@@ -42,16 +44,7 @@ class TestSqliteStore(unittest.TestCase):
             rows = con.execute("SELECT filename FROM schema_migration").fetchall()
         finally:
             con.close()
-        self.assertEqual(
-            [r[0] for r in rows],
-            [
-                "0001_init.sql",
-                "0002_history_guards.sql",
-                "0003_integrity_guards.sql",
-                "0004_registry_guards.sql",
-                "0005_document_link_guards.sql",
-            ],
-        )
+        self.assertEqual([r[0] for r in rows], expected_all)
 
     def test_turn1_db_upgrade_requires_init_db_and_preserves_data(self):
         # Simulate a turn-1 database with only 0001_init.sql applied and reference imported.
@@ -98,17 +91,10 @@ class TestSqliteStore(unittest.TestCase):
             sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)
         self.assertEqual(ctx.exception.code, "DB_NOT_INITIALIZED")
 
-        # Running init-db applies only 0002_history_guards.sql and preserves revision 1.
+        # Running init-db applies all post-0001 migrations and preserves revision 1.
+        expected_upgrade = [p.name for p in sqlite_store._expected_migration_files()][1:]
         upgraded = sqlite_store.init_db(self.db)
-        self.assertEqual(
-            upgraded["applied_migrations"],
-            [
-                "0002_history_guards.sql",
-                "0003_integrity_guards.sql",
-                "0004_registry_guards.sql",
-                "0005_document_link_guards.sql",
-            ],
-        )
+        self.assertEqual(upgraded["applied_migrations"], expected_upgrade)
         rec = sqlite_store.show_formulation(self.db, REFERENCE_FORMULATION_ID)["formulation"]
         self.assertEqual(rec["revision"], 1)
         self.assertEqual(rec["calculated"]["total_mass_kg"], Decimal("110"))

@@ -1,12 +1,13 @@
 """SQLite store with transactional migrations and append-only formulation history."""
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
 import uuid
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -1042,4 +1043,1203 @@ def verify_documents(db_path: Path) -> dict[str, Any]:
         )
 
     return {"documents": documents, "counts": counts}
+
+
+# ---------------------------------------------------------------------------
+# Slice 1 (P1-Core) additive store helpers — pure Decimal, zero float
+# ---------------------------------------------------------------------------
+
+_VALID_PROPERTY_SOURCE_TYPES: frozenset[str] = frozenset(
+    {"MEASURED", "SUPPLIER_DECLARED", "LITERATURE", "INFERRED"}
+)
+_VALID_INSPECTION_DISPOSITIONS: frozenset[str] = frozenset(
+    {"QUARANTINED", "PASS", "FAIL", "HOLD"}
+)
+_VALID_TRACE_ENTITY_TYPES: frozenset[str] = frozenset(
+    {"document", "supplier", "grade", "lot", "formulation"}
+)
+
+
+def _optional_decimal_text(value: Any, field_name: str) -> str | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise RubberlabError("INVALID_ARGUMENTS", f"{field_name} must be a decimal number")
+    try:
+        dec = Decimal(str(value).strip())
+    except InvalidOperation as exc:
+        raise RubberlabError("INVALID_ARGUMENTS", f"{field_name} must be a valid decimal: {value!r}") from exc
+    if not dec.is_finite() or dec < Decimal("0"):
+        raise RubberlabError("INVALID_ARGUMENTS", f"{field_name} must be finite and non-negative")
+    return canonical_decimal_str(dec)
+
+
+def list_formulations(db_path: Path) -> dict[str, Any]:
+    """List formulations with per-formulation history consistency verification."""
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            form_rows = con.execute(
+                """
+                SELECT formulation_id, schema_version, created_at
+                FROM formulation
+                ORDER BY created_at DESC, formulation_id ASC
+                """
+            ).fetchall()
+
+            items: list[dict[str, Any]] = []
+            inconsistent_ids: list[str] = []
+            for frow in form_rows:
+                fid = str(frow["formulation_id"])
+                history_status = "CONSISTENT"
+                history_error: str | None = None
+                try:
+                    _check_formulation_history_consistent(con, fid)
+                except RubberlabError as exc:
+                    history_status = "INCONSISTENT"
+                    history_error = exc.code
+                    inconsistent_ids.append(fid)
+
+                rev_count_row = con.execute(
+                    "SELECT COUNT(*) AS cnt FROM formulation_revision WHERE formulation_id = ?",
+                    (fid,),
+                ).fetchone()
+                rev_count = int(rev_count_row["cnt"]) if rev_count_row is not None else 0
+
+                latest_row = con.execute(
+                    """
+                    SELECT revision, status, rubber_mass_kg, binder_mass_kg,
+                           total_mass_kg, binder_loading_phr, reason, created_at
+                    FROM formulation_revision
+                    WHERE formulation_id = ?
+                    ORDER BY revision DESC
+                    LIMIT 1
+                    """,
+                    (fid,),
+                ).fetchone()
+
+                if latest_row is None or history_status != "CONSISTENT":
+                    items.append(
+                        {
+                            "formulation_id": fid,
+                            "schema_version": str(frow["schema_version"]),
+                            "created_at": str(frow["created_at"]),
+                            "history_status": history_status,
+                            "history_error": history_error or "HISTORY_INCONSISTENT",
+                            "latest_revision": int(latest_row["revision"]) if latest_row is not None else None,
+                            "revision_count": rev_count,
+                            "status": FIXED_STATUS,
+                            "rubber_mass_kg": Decimal(latest_row["rubber_mass_kg"]) if latest_row is not None else None,
+                            "binder_mass_kg": Decimal(latest_row["binder_mass_kg"]) if latest_row is not None else None,
+                            "total_mass_kg": Decimal(latest_row["total_mass_kg"]) if latest_row is not None else None,
+                            "binder_phr": (
+                                Decimal(latest_row["binder_loading_phr"])
+                                if latest_row is not None and latest_row["binder_loading_phr"] is not None
+                                else None
+                            ),
+                        }
+                    )
+                else:
+                    items.append(
+                        {
+                            "formulation_id": fid,
+                            "schema_version": str(frow["schema_version"]),
+                            "created_at": str(frow["created_at"]),
+                            "updated_at": str(latest_row["created_at"]),
+                            "history_status": "CONSISTENT",
+                            "history_error": None,
+                            "latest_revision": int(latest_row["revision"]),
+                            "revision_count": rev_count,
+                            "status": str(latest_row["status"]),
+                            "rubber_mass_kg": Decimal(latest_row["rubber_mass_kg"]),
+                            "binder_mass_kg": Decimal(latest_row["binder_mass_kg"]),
+                            "total_mass_kg": Decimal(latest_row["total_mass_kg"]),
+                            "binder_phr": (
+                                Decimal(latest_row["binder_loading_phr"])
+                                if latest_row["binder_loading_phr"] is not None
+                                else None
+                            ),
+                            "reason": latest_row["reason"],
+                        }
+                    )
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "formulations": items,
+        "has_inconsistent_history": bool(inconsistent_ids),
+        "inconsistent_formulation_ids": inconsistent_ids,
+    }
+
+
+def get_formulation_detail_snapshot(
+    db_path: Path, formulation_id: str, revision: int | None = None
+) -> dict[str, Any]:
+    """Read formulation + validation + readiness + revisions in ONE atomic transaction."""
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            record = _load_revision_record(con, formulation_id, revision)
+            validation = record["validation"]
+            readiness, blocking = evaluate_readiness(validation)
+            rev_rows = con.execute(
+                """
+                SELECT revision, created_at, reason, total_mass_kg, binder_loading_phr
+                FROM formulation_revision
+                WHERE formulation_id = ?
+                ORDER BY revision ASC
+                """,
+                (formulation_id,),
+            ).fetchall()
+            revisions = [
+                {
+                    "revision": int(r["revision"]),
+                    "created_at": str(r["created_at"]),
+                    "reason": r["reason"],
+                    "total_mass_kg": Decimal(r["total_mass_kg"]),
+                    "binder_phr": (
+                        Decimal(r["binder_loading_phr"])
+                        if r["binder_loading_phr"] is not None
+                        else None
+                    ),
+                }
+                for r in rev_rows
+            ]
+
+            compat_row = con.execute(
+                """
+                SELECT assessment_id, binder_system_type, verdict, hazards_json,
+                       evidence_doc_ids_json, reviewer, created_at
+                FROM compatibility_assessment
+                WHERE formulation_id = ? AND revision = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (formulation_id, record["revision"]),
+            ).fetchone()
+            compatibility_summary: dict[str, Any] | None = None
+            if compat_row is not None:
+                compatibility_summary = {
+                    "assessment_id": str(compat_row["assessment_id"]),
+                    "binder_system_type": str(compat_row["binder_system_type"]),
+                    "verdict": str(compat_row["verdict"]),
+                    "hazards": json.loads(compat_row["hazards_json"]),
+                    "evidence_doc_ids": json.loads(compat_row["evidence_doc_ids_json"]),
+                    "reviewer": compat_row["reviewer"],
+                    "created_at": str(compat_row["created_at"]),
+                }
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "formulation": record,
+        "validation": validation,
+        "production_readiness": readiness,
+        "blocking": blocking,
+        "revisions": revisions,
+        "compatibility_summary": compatibility_summary,
+    }
+
+
+def list_registry(db_path: Path) -> dict[str, Any]:
+    """Return suppliers, documents, grades, lots, properties, and incoming inspections atomically."""
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            suppliers = [
+                {
+                    "supplier_id": str(r["supplier_id"]),
+                    "name": str(r["name"]),
+                    "created_at": str(r["created_at"]),
+                }
+                for r in con.execute(
+                    "SELECT supplier_id, name, created_at FROM supplier ORDER BY name ASC"
+                ).fetchall()
+            ]
+            documents = [
+                {
+                    "doc_id": str(r["document_id"]),
+                    "type": str(r["document_type"]),
+                    "supplier": str(r["supplier_name"]),
+                    "title": str(r["title"]),
+                    "revision": str(r["revision"]),
+                    "file_path": str(r["file_path"]),
+                    "sha256": str(r["sha256"]),
+                    "created_at": str(r["created_at"]),
+                }
+                for r in con.execute(
+                    """
+                    SELECT d.document_id, d.document_type, s.name AS supplier_name,
+                           d.title, d.revision, d.file_path, d.sha256, d.created_at
+                    FROM supplier_document d
+                    JOIN supplier s ON s.supplier_id = d.supplier_id
+                    ORDER BY d.document_id ASC
+                    """
+                ).fetchall()
+            ]
+            grades = [
+                {
+                    "grade_id": str(r["grade_id"]),
+                    "family": str(r["family"]),
+                    "supplier": str(r["supplier_name"]),
+                    "grade_code": str(r["grade_code"]),
+                    "tds_doc_id": str(r["tds_document_id"]),
+                    "sds_doc_id": str(r["sds_document_id"]) if r["sds_document_id"] is not None else None,
+                    "approval_status": str(r["approval_status"]),
+                    "data_quality": str(r["data_quality"]),
+                    "created_at": str(r["created_at"]),
+                }
+                for r in con.execute(
+                    """
+                    SELECT g.grade_id, g.family, s.name AS supplier_name, g.grade_code,
+                           g.tds_document_id, g.sds_document_id, g.approval_status,
+                           g.data_quality, g.created_at
+                    FROM material_grade g
+                    JOIN supplier s ON s.supplier_id = g.supplier_id
+                    ORDER BY g.grade_id ASC
+                    """
+                ).fetchall()
+            ]
+            lots = [
+                {
+                    "lot_id": str(r["lot_id"]),
+                    "grade_id": str(r["grade_id"]),
+                    "family": str(r["family"]),
+                    "supplier_lot": str(r["supplier_lot"]),
+                    "coa_doc_id": str(r["coa_document_id"]) if r["coa_document_id"] is not None else None,
+                    "created_at": str(r["created_at"]),
+                }
+                for r in con.execute(
+                    """
+                    SELECT l.lot_id, l.grade_id, g.family, l.supplier_lot,
+                           l.coa_document_id, l.created_at
+                    FROM material_lot l
+                    JOIN material_grade g ON g.grade_id = l.grade_id
+                    ORDER BY l.lot_id ASC
+                    """
+                ).fetchall()
+            ]
+            properties = [
+                {
+                    "property_value_id": str(r["property_value_id"]),
+                    "grade_id": r["grade_id"],
+                    "lot_id": r["lot_id"],
+                    "property_name": str(r["property_name"]),
+                    "value_text": str(r["value_text"]),
+                    "unit": str(r["unit"]),
+                    "test_method": r["test_method"],
+                    "source_type": str(r["source_type"]),
+                    "source_document_id": str(r["source_document_id"]),
+                    "created_at": str(r["created_at"]),
+                }
+                for r in con.execute(
+                    """
+                    SELECT property_value_id, grade_id, lot_id, property_name, value_text,
+                           unit, test_method, source_type, source_document_id, created_at
+                    FROM material_property_value
+                    ORDER BY created_at DESC, property_value_id ASC
+                    """
+                ).fetchall()
+            ]
+            inspections = [
+                {
+                    "inspection_id": str(r["inspection_id"]),
+                    "lot_id": str(r["lot_id"]),
+                    "moisture_pct": r["moisture_pct"],
+                    "bulk_density_kg_m3": r["bulk_density_kg_m3"],
+                    "true_density_kg_m3": r["true_density_kg_m3"],
+                    "psd": json.loads(r["psd_json"]) if r["psd_json"] else None,
+                    "contamination": json.loads(r["contamination_json"]) if r["contamination_json"] else None,
+                    "test_method": r["test_method"],
+                    "measured_at": r["measured_at"],
+                    "inspector": r["inspector"],
+                    "disposition": str(r["disposition"]),
+                    "created_at": str(r["created_at"]),
+                }
+                for r in con.execute(
+                    """
+                    SELECT inspection_id, lot_id, moisture_pct, bulk_density_kg_m3,
+                           true_density_kg_m3, psd_json, contamination_json, test_method,
+                           measured_at, inspector, disposition, created_at
+                    FROM incoming_inspection
+                    ORDER BY created_at DESC, inspection_id ASC
+                    """
+                ).fetchall()
+            ]
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "suppliers": suppliers,
+        "documents": documents,
+        "grades": grades,
+        "lots": lots,
+        "material_properties": properties,
+        "incoming_inspections": inspections,
+    }
+
+
+def seed_scientific_references(db_path: Path) -> dict[str, Any]:
+    """Idempotently seed all 16 PubChem CIDs and 23 OpenAlex DOIs from offline seed_pack."""
+    from rubberlab.science.seed_pack import OPENALEX_CITATIONS, PUBCHEM_COMPOUNDS
+
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    inserted_pubchem = 0
+    inserted_openalex = 0
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            for item in PUBCHEM_COMPOUNDS:
+                ghs = item.get("ghs_summary") or {}
+                cur = con.execute(
+                    """
+                    INSERT OR IGNORE INTO chemical_reference (
+                        chem_key, material_family, substance_name, engineering_role,
+                        pubchem_cid, molecular_formula, molecular_weight_g_mol,
+                        canonical_smiles, iupac_name, inchikey, ghs_signal_word,
+                        ghs_h_codes_json, ghs_pictograms_json, pubchem_url,
+                        access_date, epistemic_tag
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CALCULATED')
+                    """,
+                    (
+                        str(item["key"]),
+                        str(item["material_family"]),
+                        str(item["query_name"]),
+                        item.get("engineering_role"),
+                        int(item["cid"]),
+                        str(item["molecular_formula"]),
+                        str(item["molecular_weight_g_mol"]),
+                        str(item["canonical_smiles"]),
+                        item.get("iupac_name"),
+                        item.get("inchikey"),
+                        ghs.get("signal_word"),
+                        json.dumps(ghs.get("h_codes") or [], ensure_ascii=False),
+                        json.dumps(ghs.get("pictograms") or [], ensure_ascii=False),
+                        str(item["pubchem_url"]),
+                        str(item["access_date"]),
+                    ),
+                )
+                if cur.rowcount > 0:
+                    inserted_pubchem += 1
+
+            for idx, cit in enumerate(OPENALEX_CITATIONS, start=1):
+                cid_str = f"CIT-{idx:03d}"
+                cur = con.execute(
+                    """
+                    INSERT OR IGNORE INTO literature_citation (
+                        citation_id, topic, topic_label, doi, openalex_id,
+                        title, authors_json, publication_year, venue,
+                        cited_by_count, abstract_excerpt, access_date, spec_tier
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 4)
+                    """,
+                    (
+                        cid_str,
+                        str(cit["topic"]),
+                        cit.get("topic_label"),
+                        str(cit["doi"]),
+                        str(cit["openalex_id"]),
+                        str(cit["title"]),
+                        json.dumps(cit.get("authors") or [], ensure_ascii=False),
+                        int(cit["publication_year"]) if cit.get("publication_year") is not None else None,
+                        cit.get("venue"),
+                        int(cit["cited_by_count"]) if cit.get("cited_by_count") is not None else None,
+                        cit.get("abstract_excerpt") or "",
+                        str(cit["access_date"]),
+                    ),
+                )
+                if cur.rowcount > 0:
+                    inserted_openalex += 1
+
+            pubchem_count = int(con.execute("SELECT COUNT(*) FROM chemical_reference").fetchone()[0])
+            openalex_count = int(con.execute("SELECT COUNT(*) FROM literature_citation").fetchone()[0])
+            con.execute("COMMIT")
+        except Exception:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "pubchem_count": pubchem_count,
+        "openalex_count": openalex_count,
+        "inserted_pubchem": inserted_pubchem,
+        "inserted_openalex": inserted_openalex,
+    }
+
+
+def list_chemical_references(
+    db_path: Path, material_family: str | None = None
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            if material_family:
+                rows = con.execute(
+                    """
+                    SELECT * FROM chemical_reference
+                    WHERE material_family = ?
+                    ORDER BY material_family ASC, chem_key ASC
+                    """,
+                    (material_family.strip().upper(),),
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT * FROM chemical_reference ORDER BY material_family ASC, chem_key ASC"
+                ).fetchall()
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    substances = [
+        {
+            "chem_key": str(r["chem_key"]),
+            "material_family": str(r["material_family"]),
+            "substance_name": str(r["substance_name"]),
+            "engineering_role": r["engineering_role"],
+            "pubchem_cid": int(r["pubchem_cid"]),
+            "molecular_formula": str(r["molecular_formula"]),
+            "molecular_weight_g_mol": str(r["molecular_weight_g_mol"]),
+            "canonical_smiles": str(r["canonical_smiles"]),
+            "iupac_name": r["iupac_name"],
+            "inchikey": r["inchikey"],
+            "ghs_signal_word": r["ghs_signal_word"],
+            "ghs_h_codes": json.loads(r["ghs_h_codes_json"]),
+            "ghs_pictograms": json.loads(r["ghs_pictograms_json"]) if r["ghs_pictograms_json"] else [],
+            "pubchem_url": str(r["pubchem_url"]),
+            "access_date": str(r["access_date"]),
+            "epistemic_tag": str(r["epistemic_tag"]),
+        }
+        for r in rows
+    ]
+    return {"substances": substances, "count": len(substances)}
+
+
+def list_literature_citations(
+    db_path: Path, topic: str | None = None
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            if topic:
+                rows = con.execute(
+                    """
+                    SELECT * FROM literature_citation
+                    WHERE topic = ?
+                    ORDER BY cited_by_count DESC, citation_id ASC
+                    """,
+                    (topic.strip().upper(),),
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT * FROM literature_citation ORDER BY topic ASC, cited_by_count DESC, citation_id ASC"
+                ).fetchall()
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    citations = [
+        {
+            "citation_id": str(r["citation_id"]),
+            "topic": str(r["topic"]),
+            "topic_label": r["topic_label"],
+            "doi": str(r["doi"]),
+            "openalex_id": str(r["openalex_id"]),
+            "title": str(r["title"]),
+            "authors": json.loads(r["authors_json"]),
+            "publication_year": r["publication_year"],
+            "venue": r["venue"],
+            "cited_by_count": r["cited_by_count"],
+            "abstract_excerpt": r["abstract_excerpt"],
+            "access_date": str(r["access_date"]),
+            "spec_tier": int(r["spec_tier"]),
+        }
+        for r in rows
+    ]
+    return {"citations": citations, "count": len(citations)}
+
+
+def add_material_property(
+    db_path: Path,
+    property_value_id: str,
+    grade_id: str | None,
+    lot_id: str | None,
+    property_name: str,
+    value_text: str,
+    unit: str,
+    source_type: str,
+    source_document_id: str,
+    unit_system: str | None = "SI",
+    test_method: str | None = None,
+    test_conditions: str | None = None,
+    source_page: str | None = None,
+    effective_date: str | None = None,
+    expiry_date: str | None = None,
+    uncertainty: str | None = None,
+) -> dict[str, Any]:
+    """Insert an immutable material_property_value with strict document provenance."""
+    prop_id = validate_strict_id(property_value_id, "property_value_id")
+    prop_name = validate_strict_id(property_name, "property_name")
+    val_text = validate_strict_id(str(value_text), "value_text")
+    unit_str = validate_strict_id(unit, "unit")
+    if source_type not in _VALID_PROPERTY_SOURCE_TYPES:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"source_type must be one of {sorted(_VALID_PROPERTY_SOURCE_TYPES)}, got {source_type!r}",
+        )
+    if not source_document_id or not str(source_document_id).strip():
+        raise RubberlabError(
+            "MISSING_SOURCE_DOCUMENT",
+            "source_document_id is required for every material_property_value (Spec 0.1 provenance)",
+        )
+    doc_id = validate_strict_id(source_document_id, "source_document_id")
+
+    norm_grade = validate_strict_id(grade_id, "grade_id") if grade_id not in (None, "") else None
+    norm_lot = validate_strict_id(lot_id, "lot_id") if lot_id not in (None, "") else None
+    if norm_grade is None and norm_lot is None:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            "material_property_value requires at least grade_id or lot_id",
+        )
+
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            existing = con.execute(
+                "SELECT 1 FROM material_property_value WHERE property_value_id = ?",
+                (prop_id,),
+            ).fetchone()
+            if existing is not None:
+                raise RubberlabError("ALREADY_EXISTS", f"Property value already exists: {prop_id}")
+
+            doc_row = con.execute(
+                "SELECT document_id FROM supplier_document WHERE document_id = ?",
+                (doc_id,),
+            ).fetchone()
+            if doc_row is None:
+                raise RubberlabError("UNKNOWN_DOCUMENT", f"Unknown source_document_id: {doc_id}")
+
+            if norm_grade is not None:
+                g_row = con.execute(
+                    "SELECT grade_id FROM material_grade WHERE grade_id = ?",
+                    (norm_grade,),
+                ).fetchone()
+                if g_row is None:
+                    raise RubberlabError("UNKNOWN_GRADE", f"Unknown grade_id: {norm_grade}")
+
+            if norm_lot is not None:
+                l_row = con.execute(
+                    "SELECT lot_id, grade_id FROM material_lot WHERE lot_id = ?",
+                    (norm_lot,),
+                ).fetchone()
+                if l_row is None:
+                    raise RubberlabError("UNKNOWN_LOT", f"Unknown lot_id: {norm_lot}")
+                if norm_grade is not None and str(l_row["grade_id"]) != norm_grade:
+                    raise RubberlabError(
+                        "GRADE_LOT_MISMATCH",
+                        f"Lot {norm_lot} belongs to grade {l_row['grade_id']}, not {norm_grade}",
+                    )
+
+            now_iso = _local_iso_now()
+            con.execute(
+                """
+                INSERT INTO material_property_value (
+                    property_value_id, grade_id, lot_id, property_name, value_text,
+                    unit, unit_system, test_method, test_conditions, source_type,
+                    source_document_id, source_page, effective_date, expiry_date,
+                    uncertainty, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    prop_id,
+                    norm_grade,
+                    norm_lot,
+                    prop_name,
+                    val_text,
+                    unit_str,
+                    unit_system,
+                    test_method,
+                    test_conditions,
+                    source_type,
+                    doc_id,
+                    source_page,
+                    effective_date,
+                    expiry_date,
+                    uncertainty,
+                    now_iso,
+                ),
+            )
+            con.execute("COMMIT")
+        except Exception:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "property_value_id": prop_id,
+        "grade_id": norm_grade,
+        "lot_id": norm_lot,
+        "property_name": prop_name,
+        "value_text": val_text,
+        "unit": unit_str,
+        "source_type": source_type,
+        "source_document_id": doc_id,
+        "created_at": now_iso,
+    }
+
+
+def list_material_properties(
+    db_path: Path, grade_id: str | None = None, lot_id: str | None = None
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            clauses: list[str] = []
+            params: list[Any] = []
+            if grade_id:
+                clauses.append("grade_id = ?")
+                params.append(grade_id)
+            if lot_id:
+                clauses.append("lot_id = ?")
+                params.append(lot_id)
+            where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+            rows = con.execute(
+                f"""
+                SELECT property_value_id, grade_id, lot_id, property_name, value_text,
+                       unit, unit_system, test_method, test_conditions, source_type,
+                       source_document_id, source_page, effective_date, expiry_date,
+                       uncertainty, created_at
+                FROM material_property_value
+                {where}
+                ORDER BY created_at DESC, property_value_id ASC
+                """,
+                params,
+            ).fetchall()
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    props = [dict(r) for r in rows]
+    return {"material_properties": props, "count": len(props)}
+
+
+def add_incoming_inspection(
+    db_path: Path,
+    inspection_id: str,
+    lot_id: str,
+    moisture_pct: Any = None,
+    bulk_density_kg_m3: Any = None,
+    true_density_kg_m3: Any = None,
+    psd: dict[str, Any] | list[Any] | None = None,
+    contamination: dict[str, Any] | None = None,
+    test_method: str | None = None,
+    measured_at: str | None = None,
+    inspector: str | None = None,
+    disposition: str = "QUARANTINED",
+) -> dict[str, Any]:
+    """Insert an immutable incoming_inspection record for a registered material lot."""
+    insp_id = validate_strict_id(inspection_id, "inspection_id")
+    norm_lot = validate_strict_id(lot_id, "lot_id")
+    if disposition not in _VALID_INSPECTION_DISPOSITIONS:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"disposition must be one of {sorted(_VALID_INSPECTION_DISPOSITIONS)}, got {disposition!r}",
+        )
+    moisture_text = _optional_decimal_text(moisture_pct, "moisture_pct")
+    bulk_text = _optional_decimal_text(bulk_density_kg_m3, "bulk_density_kg_m3")
+    true_text = _optional_decimal_text(true_density_kg_m3, "true_density_kg_m3")
+    psd_json = json.dumps(psd, ensure_ascii=False) if psd is not None else None
+    contam_json = json.dumps(contamination, ensure_ascii=False) if contamination is not None else None
+
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            existing = con.execute(
+                "SELECT 1 FROM incoming_inspection WHERE inspection_id = ?",
+                (insp_id,),
+            ).fetchone()
+            if existing is not None:
+                raise RubberlabError("ALREADY_EXISTS", f"Incoming inspection already exists: {insp_id}")
+
+            lot_row = con.execute(
+                "SELECT lot_id FROM material_lot WHERE lot_id = ?",
+                (norm_lot,),
+            ).fetchone()
+            if lot_row is None:
+                raise RubberlabError("UNKNOWN_LOT", f"Unknown lot_id: {norm_lot}")
+
+            now_iso = _local_iso_now()
+            con.execute(
+                """
+                INSERT INTO incoming_inspection (
+                    inspection_id, lot_id, moisture_pct, bulk_density_kg_m3,
+                    true_density_kg_m3, psd_json, contamination_json, test_method,
+                    measured_at, inspector, disposition, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    insp_id,
+                    norm_lot,
+                    moisture_text,
+                    bulk_text,
+                    true_text,
+                    psd_json,
+                    contam_json,
+                    test_method,
+                    measured_at or now_iso,
+                    inspector,
+                    disposition,
+                    now_iso,
+                ),
+            )
+            con.execute("COMMIT")
+        except Exception:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return {
+        "inspection_id": insp_id,
+        "lot_id": norm_lot,
+        "moisture_pct": moisture_text,
+        "bulk_density_kg_m3": bulk_text,
+        "true_density_kg_m3": true_text,
+        "psd": psd,
+        "contamination": contamination,
+        "test_method": test_method,
+        "measured_at": measured_at or now_iso,
+        "inspector": inspector,
+        "disposition": disposition,
+        "created_at": now_iso,
+    }
+
+
+def list_incoming_inspections(
+    db_path: Path, lot_id: str | None = None
+) -> dict[str, Any]:
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            if lot_id:
+                rows = con.execute(
+                    """
+                    SELECT * FROM incoming_inspection
+                    WHERE lot_id = ?
+                    ORDER BY created_at DESC, inspection_id ASC
+                    """,
+                    (lot_id,),
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT * FROM incoming_inspection ORDER BY created_at DESC, inspection_id ASC"
+                ).fetchall()
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    inspections = [
+        {
+            "inspection_id": str(r["inspection_id"]),
+            "lot_id": str(r["lot_id"]),
+            "moisture_pct": r["moisture_pct"],
+            "bulk_density_kg_m3": r["bulk_density_kg_m3"],
+            "true_density_kg_m3": r["true_density_kg_m3"],
+            "psd": json.loads(r["psd_json"]) if r["psd_json"] else None,
+            "contamination": json.loads(r["contamination_json"]) if r["contamination_json"] else None,
+            "test_method": r["test_method"],
+            "measured_at": r["measured_at"],
+            "inspector": r["inspector"],
+            "disposition": str(r["disposition"]),
+            "created_at": str(r["created_at"]),
+        }
+        for r in rows
+    ]
+    return {"incoming_inspections": inspections, "count": len(inspections)}
+
+
+def trace_entity(db_path: Path, entity_type: str, entity_id: str) -> dict[str, Any]:
+    """Turn 7 forward/backward traceability and where-used lookup in one atomic read."""
+    etype = (entity_type or "").strip().lower()
+    if etype not in _VALID_TRACE_ENTITY_TYPES:
+        raise RubberlabError(
+            "INVALID_ARGUMENTS",
+            f"entity_type must be one of {sorted(_VALID_TRACE_ENTITY_TYPES)}, got {entity_type!r}",
+        )
+    eid = validate_strict_id(entity_id, "entity_id")
+    _ensure_initialized(db_path)
+    con = _connect(db_path)
+    try:
+        con.execute("BEGIN")
+        try:
+            if etype == "document":
+                doc = con.execute(
+                    """
+                    SELECT d.document_id, d.document_type, s.name AS supplier, d.title,
+                           d.revision, d.file_path, d.sha256, d.created_at
+                    FROM supplier_document d
+                    JOIN supplier s ON s.supplier_id = d.supplier_id
+                    WHERE d.document_id = ?
+                    """,
+                    (eid,),
+                ).fetchone()
+                if doc is None:
+                    raise RubberlabError("NOT_FOUND", f"Document not found: {eid}")
+                grades = [
+                    dict(r)
+                    for r in con.execute(
+                        """
+                        SELECT grade_id, family, grade_code, approval_status
+                        FROM material_grade
+                        WHERE tds_document_id = ? OR sds_document_id = ?
+                        ORDER BY grade_id ASC
+                        """,
+                        (eid, eid),
+                    ).fetchall()
+                ]
+                grade_ids = [g["grade_id"] for g in grades]
+                lots = [
+                    dict(r)
+                    for r in con.execute(
+                        """
+                        SELECT lot_id, grade_id, supplier_lot, coa_document_id
+                        FROM material_lot
+                        WHERE coa_document_id = ?
+                           OR grade_id IN (SELECT grade_id FROM material_grade WHERE tds_document_id = ? OR sds_document_id = ?)
+                        ORDER BY lot_id ASC
+                        """,
+                        (eid, eid, eid),
+                    ).fetchall()
+                ]
+                lot_ids = [l["lot_id"] for l in lots]
+                props = [
+                    dict(r)
+                    for r in con.execute(
+                        """
+                        SELECT property_value_id, grade_id, lot_id, property_name, value_text, unit, source_type
+                        FROM material_property_value
+                        WHERE source_document_id = ?
+                        ORDER BY property_value_id ASC
+                        """,
+                        (eid,),
+                    ).fetchall()
+                ]
+                where_used = _query_where_used_formulations(con, grade_ids, lot_ids)
+                result = {
+                    "entity_type": "document",
+                    "entity_id": eid,
+                    "entity": dict(doc),
+                    "grades": grades,
+                    "lots": lots,
+                    "material_properties": props,
+                    "where_used": where_used,
+                }
+            elif etype == "grade":
+                grade = con.execute(
+                    """
+                    SELECT g.grade_id, g.family, s.name AS supplier, g.grade_code,
+                           g.tds_document_id, g.sds_document_id, g.approval_status, g.data_quality
+                    FROM material_grade g
+                    JOIN supplier s ON s.supplier_id = g.supplier_id
+                    WHERE g.grade_id = ?
+                    """,
+                    (eid,),
+                ).fetchone()
+                if grade is None:
+                    raise RubberlabError("NOT_FOUND", f"Grade not found: {eid}")
+                doc_ids = [d for d in (grade["tds_document_id"], grade["sds_document_id"]) if d]
+                docs = _query_docs_by_ids(con, doc_ids)
+                lots = [
+                    dict(r)
+                    for r in con.execute(
+                        "SELECT lot_id, supplier_lot, coa_document_id, created_at FROM material_lot WHERE grade_id = ? ORDER BY lot_id ASC",
+                        (eid,),
+                    ).fetchall()
+                ]
+                props = [
+                    dict(r)
+                    for r in con.execute(
+                        "SELECT property_value_id, property_name, value_text, unit, source_type, source_document_id FROM material_property_value WHERE grade_id = ? ORDER BY property_value_id ASC",
+                        (eid,),
+                    ).fetchall()
+                ]
+                where_used = _query_where_used_formulations(con, [eid], [l["lot_id"] for l in lots])
+                result = {
+                    "entity_type": "grade",
+                    "entity_id": eid,
+                    "entity": dict(grade),
+                    "documents": docs,
+                    "lots": lots,
+                    "material_properties": props,
+                    "where_used": where_used,
+                }
+            elif etype == "lot":
+                lot = con.execute(
+                    """
+                    SELECT l.lot_id, l.grade_id, g.family, l.supplier_lot, l.coa_document_id, l.created_at
+                    FROM material_lot l
+                    JOIN material_grade g ON g.grade_id = l.grade_id
+                    WHERE l.lot_id = ?
+                    """,
+                    (eid,),
+                ).fetchone()
+                if lot is None:
+                    raise RubberlabError("NOT_FOUND", f"Lot not found: {eid}")
+                inspections = [
+                    dict(r)
+                    for r in con.execute(
+                        "SELECT inspection_id, moisture_pct, bulk_density_kg_m3, true_density_kg_m3, disposition, measured_at FROM incoming_inspection WHERE lot_id = ? ORDER BY created_at DESC",
+                        (eid,),
+                    ).fetchall()
+                ]
+                props = [
+                    dict(r)
+                    for r in con.execute(
+                        "SELECT property_value_id, property_name, value_text, unit, source_type, source_document_id FROM material_property_value WHERE lot_id = ? ORDER BY property_value_id ASC",
+                        (eid,),
+                    ).fetchall()
+                ]
+                where_used = _query_where_used_formulations(con, [], [eid])
+                result = {
+                    "entity_type": "lot",
+                    "entity_id": eid,
+                    "entity": dict(lot),
+                    "incoming_inspections": inspections,
+                    "material_properties": props,
+                    "where_used": where_used,
+                }
+            elif etype == "supplier":
+                sup = con.execute(
+                    "SELECT supplier_id, name, created_at FROM supplier WHERE supplier_id = ? OR name = ?",
+                    (eid, eid),
+                ).fetchone()
+                if sup is None:
+                    raise RubberlabError("NOT_FOUND", f"Supplier not found: {eid}")
+                docs = [
+                    dict(r)
+                    for r in con.execute(
+                        "SELECT document_id, document_type, title, revision, sha256 FROM supplier_document WHERE supplier_id = ? ORDER BY document_id ASC",
+                        (sup["supplier_id"],),
+                    ).fetchall()
+                ]
+                grades = [
+                    dict(r)
+                    for r in con.execute(
+                        "SELECT grade_id, family, grade_code, approval_status FROM material_grade WHERE supplier_id = ? ORDER BY grade_id ASC",
+                        (sup["supplier_id"],),
+                    ).fetchall()
+                ]
+                result = {
+                    "entity_type": "supplier",
+                    "entity_id": str(sup["supplier_id"]),
+                    "entity": dict(sup),
+                    "documents": docs,
+                    "grades": grades,
+                    "where_used": _query_where_used_formulations(con, [g["grade_id"] for g in grades], []),
+                }
+            else:  # formulation
+                form = con.execute(
+                    "SELECT formulation_id, schema_version, created_at FROM formulation WHERE formulation_id = ?",
+                    (eid,),
+                ).fetchone()
+                if form is None:
+                    raise RubberlabError("NOT_FOUND", f"Formulation not found: {eid}")
+                revs = [
+                    dict(r)
+                    for r in con.execute(
+                        """
+                        SELECT revision_id, revision, total_mass_kg, binder_loading_phr, reason, created_at
+                        FROM formulation_revision
+                        WHERE formulation_id = ?
+                        ORDER BY revision ASC
+                        """,
+                        (eid,),
+                    ).fetchall()
+                ]
+                ing_rows = con.execute(
+                    """
+                    SELECT DISTINCT i.family, i.grade_id, i.lot_id
+                    FROM formulation_ingredient i
+                    JOIN formulation_revision r ON r.revision_id = i.revision_id
+                    WHERE r.formulation_id = ?
+                    """,
+                    (eid,),
+                ).fetchall()
+                grade_ids = sorted({r["grade_id"] for r in ing_rows if r["grade_id"]})
+                lot_ids = sorted({r["lot_id"] for r in ing_rows if r["lot_id"]})
+                docs: list[dict[str, Any]] = []
+                if grade_ids:
+                    placeholders = ",".join("?" for _ in grade_ids)
+                    doc_id_rows = con.execute(
+                        f"SELECT tds_document_id, sds_document_id FROM material_grade WHERE grade_id IN ({placeholders})",
+                        grade_ids,
+                    ).fetchall()
+                    doc_id_set = {
+                        d
+                        for r in doc_id_rows
+                        for d in (r["tds_document_id"], r["sds_document_id"])
+                        if d
+                    }
+                    if lot_ids:
+                        l_placeholders = ",".join("?" for _ in lot_ids)
+                        for r in con.execute(
+                            f"SELECT coa_document_id FROM material_lot WHERE lot_id IN ({l_placeholders})",
+                            lot_ids,
+                        ).fetchall():
+                            if r["coa_document_id"]:
+                                doc_id_set.add(r["coa_document_id"])
+                    docs = _query_docs_by_ids(con, sorted(doc_id_set))
+                result = {
+                    "entity_type": "formulation",
+                    "entity_id": eid,
+                    "entity": dict(form),
+                    "revisions": [
+                        {
+                            "revision": int(r["revision"]),
+                            "total_mass_kg": Decimal(r["total_mass_kg"]),
+                            "binder_phr": Decimal(r["binder_loading_phr"]) if r["binder_loading_phr"] is not None else None,
+                            "reason": r["reason"],
+                            "created_at": str(r["created_at"]),
+                        }
+                        for r in revs
+                    ],
+                    "grade_ids": grade_ids,
+                    "lot_ids": lot_ids,
+                    "documents": docs,
+                }
+        finally:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+    except RubberlabError:
+        raise
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Database error: {exc}") from exc
+    finally:
+        con.close()
+
+    return result
+
+
+def _query_docs_by_ids(con: sqlite3.Connection, doc_ids: list[str]) -> list[dict[str, Any]]:
+    if not doc_ids:
+        return []
+    placeholders = ",".join("?" for _ in doc_ids)
+    rows = con.execute(
+        f"""
+        SELECT d.document_id, d.document_type, s.name AS supplier, d.title, d.revision, d.sha256
+        FROM supplier_document d
+        JOIN supplier s ON s.supplier_id = d.supplier_id
+        WHERE d.document_id IN ({placeholders})
+        ORDER BY d.document_id ASC
+        """,
+        doc_ids,
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _query_where_used_formulations(
+    con: sqlite3.Connection, grade_ids: list[str], lot_ids: list[str]
+) -> list[dict[str, Any]]:
+    if not grade_ids and not lot_ids:
+        return []
+    clauses: list[str] = []
+    params: list[Any] = []
+    if grade_ids:
+        clauses.append(f"i.grade_id IN ({','.join('?' for _ in grade_ids)})")
+        params.extend(grade_ids)
+    if lot_ids:
+        clauses.append(f"i.lot_id IN ({','.join('?' for _ in lot_ids)})")
+        params.extend(lot_ids)
+    rows = con.execute(
+        f"""
+        SELECT DISTINCT r.formulation_id, r.revision, i.family, i.grade_id, i.lot_id
+        FROM formulation_ingredient i
+        JOIN formulation_revision r ON r.revision_id = i.revision_id
+        WHERE {' OR '.join(clauses)}
+        ORDER BY r.formulation_id ASC, r.revision ASC
+        """,
+        params,
+    ).fetchall()
+    return [
+        {
+            "formulation_id": str(r["formulation_id"]),
+            "revision": int(r["revision"]),
+            "family": str(r["family"]),
+            "grade_id": r["grade_id"],
+            "lot_id": r["lot_id"],
+        }
+        for r in rows
+    ]
+
 
