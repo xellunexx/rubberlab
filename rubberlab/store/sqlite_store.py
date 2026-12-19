@@ -118,6 +118,8 @@ def _connect(db_path: Path) -> sqlite3.Connection:
         con.row_factory = sqlite3.Row
         con.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         con.execute("PRAGMA foreign_keys = ON")
+        # REPLACE fires the no-delete triggers only with this on.
+        con.execute("PRAGMA recursive_triggers = ON")
         return con
     except sqlite3.Error as exc:
         raise RubberlabError("DB_ERROR", f"Database connection failed: {exc}") from exc
