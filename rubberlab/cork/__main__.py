@@ -1,4 +1,4 @@
-"""Commands: `python -m rubberlab.cork seed|fetch|propose|verdict|show`. Same JSON and exit codes as `python -m rubberlab`."""
+"""Commands: `python -m rubberlab.cork seed|search|fetch|propose|verdict|show`. Same JSON and exit codes as `python -m rubberlab`."""
 
 import argparse
 import sys
@@ -16,6 +16,8 @@ def _build_parser() -> _JsonArgumentParser:
     cmd = {name: sub.add_parser(name, add_help=False) for name in ("seed", "fetch", "propose", "verdict", "show")}
     for p in cmd.values():
         p.add_argument("--db", required=True)
+    cmd["search"] = sub.add_parser("search", add_help=False)
+    cmd["search"].add_argument("--query", required=True)
     cmd["fetch"].add_argument("--doi", required=True)
     cmd["fetch"].add_argument("--quote")
     cmd["propose"].add_argument("--agent", required=True)
@@ -31,6 +33,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
     if not args.command:
         raise RubberlabError("INVALID_ARGUMENTS", "A command is required")
     require_enabled()
+    if args.command == "search":
+        return {"papers": fetch.search(args.query)}
     db_path = Path(args.db)
     if args.command == "seed":
         return evidence.seed(db_path)

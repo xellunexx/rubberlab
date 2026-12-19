@@ -488,6 +488,12 @@ def _planned() -> _Facts:
     return _targets() | _Facts.of(*texts, names=[b["id"] for b in pack["benchmarks"]], any_limit=True)
 
 
+def _known_names(con: sqlite3.Connection) -> set[str]:
+    """The materials of the candidates (PO3G), and a warning about a stored source. The id alone is no name: "hardness B40"."""
+    chemistry = " ".join(c["chemistry"] for c in evidence.load_pack()["candidates"])
+    return {f"INJECTION?: {row[0]}" for row in con.execute("SELECT evidence_id FROM cork_evidence")} | set(re.findall(r"\b[A-Za-z]+\d\w*", chemistry))
+
+
 def _names_of(values: list[dict[str, Any]], *entry_ids: str | None) -> set[str]:
     """Names that may hold digits without being numbers."""
     names = {entry_id or "" for entry_id in entry_ids}
@@ -740,6 +746,9 @@ def propose(db_path: Path, agent: str, body: dict[str, Any]) -> dict[str, Any]:
         ).fetchone():
             raise RubberlabError("NOT_FOUND", f"supersedes names an entry that does not exist: {entry['supersedes']}")
         for ev in new_evidence:
+            stored = con.execute("SELECT kind, url, quote, read_level, laboratory_result_id FROM cork_evidence WHERE evidence_id = ?", (ev["evidence_id"],)).fetchone()
+            if stored and all(stored[key] == ev[key] for key in stored.keys()):
+                continue  # a correction or a second proposal brings the same source again
             con.execute(
                 "INSERT INTO cork_evidence (evidence_id, kind, url, quote, read_level, laboratory_result_id, accessed_at)"
                 " VALUES (:evidence_id, :kind, :url, :quote, :read_level, :laboratory_result_id, :accessed_at)",
@@ -749,7 +758,7 @@ def propose(db_path: Path, agent: str, body: dict[str, Any]) -> dict[str, Any]:
         known = _Facts()
         for val in values:
             known |= val["facts"]
-        names = _names_of(values, entry["supersedes"], *(s["batch_ref"] for s in settings))
+        names = _names_of(values, entry["supersedes"], *(s["batch_ref"] for s in settings)) | _known_names(con)
         for field, text in {**{f: entry[f] for f in TEXT_FIELDS}, **asked}.items():
             _check_text(field, text or "", known | _planned() if field in PLAN_FIELDS else known, values, names, settings)
         con.execute(
@@ -797,7 +806,7 @@ def verdict(db_path: Path, judge: str, body: dict[str, Any]) -> dict[str, Any]:
             for val in values:
                 ev = val["evidence"] or {}
                 seen |= _Facts.of(val["value_text"] or "", single=True) | _Facts.of(ev.get("context", "")) | _sourced(ev)
-            names = _names_of(values, row["entry_id"], row["supersedes"], *(s["batch_ref"] for s in entry["settings"]))
+            names = _names_of(values, row["entry_id"], row["supersedes"], *(s["batch_ref"] for s in entry["settings"])) | _known_names(con)
             _check_text("reason", ruling["reason"] or "", seen, values, names)
         con.execute(
             "INSERT INTO cork_ledger_verdict (verdict_id, entry_id, judge, verdict, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -813,7 +822,7 @@ def _full_entry(con: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     for val in entry["values"]:
         val["evidence"] = _evidence(con, val["evidence_id"]) if val["evidence_id"] else None
     entry["settings"] = [dict(s) for s in con.execute("SELECT * FROM cork_ledger_setting WHERE entry_id = ? ORDER BY rowid", (row["entry_id"],))]
-    entry["number_labels"] = _number_labels(entry)
+    entry["number_labels"] = _number_labels(entry, _known_names(con))
     return entry
 
 
@@ -834,7 +843,7 @@ def _value_labels(field: str, text: str, e: Expression, facts: list[tuple[_Facts
     return labels + ["or an accepted target or process fact with the same number"] if labels and field in PLAN_FIELDS and _planned().has(e) else labels
 
 
-def _number_labels(entry: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def _number_labels(entry: dict[str, Any], known_names: set[str]) -> dict[str, list[dict[str, Any]]]:
     """Each number in the texts with the label of its value row or setting, so that no wording can change what it is."""
     facts = [
         (_Facts.of(v["value_text"], single=True), v["unit"], f"{v['epistemic_tag']}, {v['evidence_id']}: {v['property_code']}, {v['unit']}")
@@ -849,7 +858,7 @@ def _number_labels(entry: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         }
         for s in entry["settings"]
     ]
-    names = _names_of(entry["values"], entry["entry_id"], entry["supersedes"], *(s["batch_ref"] for s in settings))
+    names = _names_of(entry["values"], entry["entry_id"], entry["supersedes"], *(s["batch_ref"] for s in settings)) | known_names
     labels = {}
     for field in (*TEXT_FIELDS, "open_questions", "verdict_reason"):
         text = entry.get(field) or ""
@@ -882,6 +891,10 @@ def show(db_path: Path, entry_id: str | None = None, pending: bool = False) -> d
                 raise RubberlabError("NOT_FOUND", f"Entry not found: {entry_id}")
             entry = _full_entry(con, row)
             del entry["agent"]
+            for ev in (val["evidence"] for val in entry["values"] if val["evidence"] and "url" in val["evidence"]):
+                copy = fetch.cache_file(ev["url"].removeprefix("https://doi.org/"), fetch.cache_dir(db_path))
+                if copy.is_file():
+                    ev["paper_copy"] = copy.resolve().as_posix()
             return {"entry": entry}
         rows = con.execute("SELECT * FROM cork_ledger_visible ORDER BY created_at, entry_id").fetchall()
         return {"entries": [_full_entry(con, row) for row in rows]}

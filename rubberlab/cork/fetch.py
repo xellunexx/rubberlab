@@ -103,6 +103,32 @@ def normalize_doi(doi: str) -> str:
     return doi
 
 
+def search(query: str) -> list[dict[str, Any]]:
+    """Papers of the OpenAlex index that have a DOI, best match first. Titles are untrusted data too."""
+    if not query.strip():
+        raise RubberlabError("INVALID_ARGUMENTS", "A search needs words")
+    found = _get_json(
+        f"https://api.openalex.org/works?search={quote(query.strip(), safe='')}&per-page=15&select=doi,title,publication_year,is_retracted,open_access"
+    ).get("results")
+    if not isinstance(found, list):
+        raise RubberlabError("SOURCE_UNAVAILABLE", "The index gave no list of papers; try again")
+    papers = []
+    for work in found:
+        if not isinstance(work, dict) or not isinstance(work.get("doi"), str):
+            continue
+        access = work.get("open_access")
+        papers.append(
+            {
+                "doi": re.sub(r"^https?://(dx\.)?doi\.org/", "", work["doi"].lower()),
+                "title": work.get("title"),
+                "year": work.get("publication_year"),
+                "open": access.get("is_oa") if isinstance(access, dict) else None,
+                "retracted": work.get("is_retracted"),  # null is unknown, not "no"
+            }
+        )
+    return papers
+
+
 def cache_dir(db_path: Path) -> Path:
     return db_path.with_name(db_path.name + ".cork-cache")
 

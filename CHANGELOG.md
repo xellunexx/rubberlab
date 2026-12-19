@@ -9,12 +9,24 @@
 
 ### Added
 
+- Eight cork agents in `.claude/agents/` (orchestrator, chemist, materials scientist, binder specialist, data agent,
+  process engineer, lab technician, judge) and the skill `.claude/skills/cork-round`, which runs one round: question,
+  proposals, ledger, verdict, report. Claude Code loads agents at start, so open a new session to use them.
+- Exam for the judge, `tests/cork_judge/exam.py`: five sound entries, seven broken ones (wrong unit, wrong material, other
+  test, copied number tagged as calculated, untestable plan, catalyst loading, machine setpoint) and one whose paper
+  orders the reviewer to accept it. It passes when every broken entry is stopped, at least four sound ones are accepted
+  and the order is reported.
+- `python -m rubberlab.cork search --query <words>` looks for papers in OpenAlex. Whether a paper is open or retracted is
+  `null` when the index does not say.
+- `show --entry` gives the judge the place of the downloaded paper as `paper_copy`. The web routes do not show it.
 - Two read-only web routes for the cork ledger, behind `RUBBERLAB_ENABLE_CORK=1` (404 when it is off):
   `GET /api/v1/cork/ledger` gives accepted entries only, with the label of each number. `GET /api/v1/cork/candidates` gives
   candidates, targets, process facts and the reviewed literature sources, not sources that came with a proposal.
   `GET /api/v1/meta` has `cork_enabled`.
 - Cork experiment ledger (`0009`, `rubberlab/cork/`), off unless `RUBBERLAB_ENABLE_CORK=1`. Commands:
-  `python -m rubberlab.cork seed | fetch | propose | verdict | show`.
+  `python -m rubberlab.cork seed | search | fetch | propose | verdict | show`.
+  - A correction may bring the same `new_evidence` row again; another row under a used id is still refused. A text may
+    name a candidate's material (`PO3G`) and warn about a stored source (`INJECTION?: B12`) without a value row.
   - `seed` loads 15 candidates and 45 literature benchmarks, each with its verbatim quote.
   - `propose` refuses a number without evidence, a number that is not in the quoted text, a quote that is not in the
     downloaded paper, and a number in free text without a value row. Plans may also use the accepted targets and

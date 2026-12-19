@@ -25,10 +25,13 @@ Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `
 Off unless `RUBBERLAB_ENABLE_CORK=1`. Run with `C:\Python312\python.exe -m rubberlab.cork <command> --db <file>`; same JSON and exit codes.
 
 - `seed` — load the candidates and literature benchmarks (idempotent).
+- `search --query <words>` — papers about the words, with DOI, year, and whether they are open or retracted (`null` is unknown). Needs no `--db`.
 - `fetch --doi <doi> [--quote <text>]` — download an open paper, report where its text is stored and whether the quote is in it.
 - `propose --agent <name> --file <json>` — add an entry. Every number needs evidence. Write it plainly (`250000`), or exactly as the source has it when it can be read in two ways (`1,037`). Name the source of a literature number in its sentence (`B03 reports 35.9 %`). Numbers we choose ourselves go in `settings`: `{"setting_code": "press_temperature", "value_text": "165", "unit": "°C"}` for a plan, plus `"batch_ref": "C9-1"` for what was really done (text in `tried`). Write the unit beside the number.
 - `verdict --judge <name> --file <json>` — `ACCEPT`, `REJECT` or `NEEDS_EVIDENCE`, never on your own entry.
 - `show [--pending | --entry <id>]` — accepted entries, ids waiting for a verdict, or one entry without its author. `number_labels` says for each number in the texts what it is: the tag, evidence, property and unit of its value row, or our setting, or that it has no value row (a target, a process fact or source text). A label with `check:` names what the judge should look at.
+
+Research agents: start Claude Code in this folder with `RUBBERLAB_ENABLE_CORK=1` set and ask for a cork round (skill `cork-round`). The specialists only propose; the store checks the numbers, an independent `cork-judge` accepts or rejects, and people decide what costs money. `tests/cork_judge/exam.py` examines the judge; how is in the skill.
 
 The web server has two read-only routes behind the same switch (404 when it is off; `cork_enabled` in `GET /api/v1/meta` tells a page without an error): `GET /api/v1/cork/ledger` gives the accepted entries as `show` does, and `GET /api/v1/cork/candidates` gives the candidates, targets, process facts and reviewed literature sources.
 
