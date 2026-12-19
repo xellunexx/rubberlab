@@ -12,6 +12,7 @@ APPEND_ONLY = [
     "cork_candidate",
     "cork_evidence",
     "cork_ledger_entry",
+    "cork_ledger_setting",
     "cork_ledger_value",
     "cork_ledger_verdict",
     "formulation",

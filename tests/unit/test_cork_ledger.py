@@ -4,6 +4,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -16,7 +17,7 @@ from rubberlab.domain.errors import RubberlabError
 from rubberlab.store import sqlite_store
 
 NOW = "2026-12-19T18:00:00+02:00"
-TABLES = ("cork_candidate", "cork_evidence", "cork_ledger_entry", "cork_ledger_value", "cork_ledger_verdict")
+TABLES = ("cork_candidate", "cork_evidence", "cork_ledger_entry", "cork_ledger_value", "cork_ledger_verdict", "cork_ledger_setting")
 
 
 def proposal(**changes):
@@ -77,6 +78,11 @@ class CorkCase(unittest.TestCase):
         self.assertEqual(caught.exception.code, code, caught.exception.message)
         self.assertEqual(self.counts(), before, "a refused write must store nothing")
 
+    def message(self, **changes):
+        with self.assertRaises(RubberlabError) as caught:
+            self.propose(**changes)
+        return caught.exception.message
+
     def lab_result(self, batch="C9-1", metric="elong", value_text="155", unit="%"):
         made = sqlite_store.create_laboratory_test(
             self.db, batch_ref=batch, standard_code="CUSTOM", method_edition="ISO 37"
@@ -89,6 +95,228 @@ class CorkCase(unittest.TestCase):
             value_text=value_text,
             unit=unit,
         )["result"]["result_id"]
+
+
+def setting(code="press_temperature", value_text="165", unit="°C", batch=None):
+    return {"setting_code": code, "value_text": value_text, "unit": unit, "batch_ref": batch}
+
+
+class TestSettings(CorkCase):
+    """What we choose ourselves: planned without a batch, used with one. Never a result."""
+
+    def plan(self, text, *settings, **changes):
+        return self.propose(view="NEXT", next_step=text, settings=list(settings), **changes)
+
+    def test_planned_setting_stands_in_plans_and_is_labelled(self):
+        entry = self.plan("Press a 2 mm plaque with 45 vol% cork at 165 °C.", setting(), setting("thickness", "2", "mm"), setting("cork_share", "45", "vol%"))
+        shown = ledger.show(self.db, entry_id=entry)["entry"]
+        self.assertEqual(
+            shown["number_labels"]["next_step"],
+            [
+                {"number": "2", "labels": ["our planned setting: thickness, mm"]},
+                {"number": "45", "labels": ["our planned setting: cork_share, vol%"]},
+                {"number": "165", "labels": ["our planned setting: press_temperature, °C"]},
+            ],
+        )
+        self.assertEqual([(s["setting_code"], s["value_text"], s["unit"], s["batch_ref"]) for s in shown["settings"]][0], ("press_temperature", "165", "°C", None))
+
+    def test_used_setting_stands_in_tried(self):
+        self.lab_result(batch="C9-1")
+        entry = self.propose(
+            tried="We pressed C9-1 at 165 °C and 5 MPa for 20 min.",
+            settings=[setting(batch="C9-1"), setting("press_pressure", "5", "MPa", "C9-1"), setting("press_time", "20", "min", "C9-1")],
+        )
+        labels = ledger.show(self.db, entry_id=entry)["entry"]["number_labels"]["tried"]
+        self.assertEqual(labels[0], {"number": "165", "labels": ["our setting for batch C9-1: press_temperature, °C"]})
+        self.plan("Press at 170 °C instead of 165 °C.", setting(batch="C9-1"), setting(value_text="170"))
+
+    def test_honest_wordings(self):
+        self.lab_result(batch="C9-1")
+        used = [
+            setting(batch="C9-1"), setting("ageing_time", "168", "h", "C9-1"), setting("test_temperature", "23", "°C", "C9-1"),
+            setting("pull_speed", "500", "mm/min", "C9-1"), setting("thickness", "0.5", "mm", "C9-1"), setting("cork_share", "60", "vol%", "C9-1"),
+            setting("specimens", "3", "pieces", "C9-1"), setting("humidity", "50", "% RH", "C9-1"), setting("density_aim", "350", "kg/m3", "C9-1"),
+            setting("press_time", "10-15", "min", "C9-1"), setting("oven", "70 ± 2", "°C", "C9-1"),
+        ]
+        for text in (
+            "We held it at 165 °C.", "We tested 3 strips at 23 °C.", "Strips of C9-1 were kept for 168 h at 70 ± 2 °C and then pulled at 500 mm/min.",
+            "We tested the strips by ISO 37. They were pulled at 500 mm/min.", "It was pressed for 10-15 min at 165°C.", "A 0.5-mm film with 60 vol.% cork at 50 % RH.",
+            "Пресовахме C9-1 при 165 °C за 10–15 мин с 60 об.% корк.", "Изпитахме 3 проби при 23 °C, дебелина 0,5 мм.", "The aim was 350 kg/m³.",
+            "Plaques were dried for 10 to 15 min.", "It was dried at 70 ± 2 °C/50 % RH.",
+        ):
+            with self.subTest(text):
+                self.propose(tried=text, settings=used)
+
+    def test_setting_is_never_a_result(self):
+        self.lab_result(batch="C9-1")
+        used = [setting("press_pressure", "3.5", "MPa", "C9-1"), setting(batch="C9-1")]
+        for changes in (
+            {"result": "It reached 3.5 MPa."}, {"why_failed": "It broke at 3.5 MPa."}, {"result": "After 165 °C it was soft."},
+            {"tried": "We obtained 3.5 MPa."}, {"tried": "We pressed at 165 °C and got 3.5 MPa."}, {"tried": "We tested it and it reached 3.5 MPa."},
+            {"tried": "We measured 3.5 MPa."}, {"tried": "Получихме 3,5 MPa."},
+        ):
+            with self.subTest(changes), self.assertRaises(RubberlabError):
+                self.propose(settings=used, **changes)
+
+    def test_setting_is_no_literature_value(self):
+        self.lab_result(batch="C9-1")
+        for text in ("Others pressed at 165 °C.", "B03 reports 165 °C for it.", "Авторите пресоват при 165 °C."):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.propose, tried=text, settings=[setting(batch="C9-1")])
+                self.assertRefused("UNSOURCED_NUMBER", self.plan, text, setting())
+
+    def test_unit_must_stand_beside_the_number(self):
+        for text in ("Stretch it by 165 %.", "Press at 165.", "Press for 165 min.", "Reach 165 cycles.", "Press at 165 °C to get 45 %."):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.plan, text, setting(), setting("cork_share", "45", "vol%"))
+
+    def test_longer_unit_is_another_unit(self):
+        for text, number, unit in (
+            ("Tear strength is 17 kN/m.", "17", "kN"), ("Якост 17 кН/м.", "17", "kN"), ("Abrasion is 117 mm³.", "117", "mm"), ("Density is 1.3 g/cm³.", "1.3", "g"),
+            ("Плътност 1,3 г/см³.", "1.3", "g"), ("It creeps 17 mm/min.", "17", "mm"), ("It rises 17 MPa/min.", "17", "MPa"), ("It is 17 min⁻¹.", "17", "min"),
+            ("It is 17 s^-1.", "17", "s"), ("It is 17 s-1.", "17", "s"), ("It is 17 kN / m.", "17", "kN"), ("It is 17 N·m.", "17", "g"), ("It heats by 17 °C/min.", "17", "°C"),
+            ("Получи се 17, т.е. добре.", "17", "t"), ("Проба 17 с корк.", "17", "s"), ("Cut 17 MPa strips.", "17", "pieces"),
+        ):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.plan, text, setting("amount", number, unit))
+
+    def test_result_that_looks_like_a_setting_is_refused(self):
+        for text, number, unit in (
+            ("17 % elongation by volume loss.", "17", "vol%"), ("It kept 17 % strength by weight.", "17", "wt%"), ("It lost 17 % of its mass.", "17", "wt%"),
+            ("It swelled 17 % in humidity.", "17", "% RH"), ("At high humidity it lost 17 %.", "17", "% RH"), ("Humidity cut strength by 17 %.", "17", "% RH"),
+            ("Влажността намали якостта с 17 %.", "17", "% RH"), ("Humidity resistance is 17 %.", "17", "% RH"),
+            ("NCO/OH ratio and strength 1.07.", "1.07", "ratio"), ("The mix has a Poisson ratio of 1.07.", "1.07", "ratio"), ("NCO index, strain 1.07 %.", "1.07", "ratio"),
+            ("The NCO/OH ratio gave 1.07 MPa.", "1.07", "ratio"), ("Mixing ratio 1.07:1.", "1.07", "ratio"), ("NCO index of 1.07 kN/m.", "1.07", "ratio"),
+            ("It broke at 17 tensile cycles.", "17", "pieces"), ("It gave 17 degrees of bend.", "17", "°C"), ("It bent 17 degrees.", "17", "°C"),
+            ("It is 17 test bars.", "17", "pieces"), ("Strength is between 17 and 19 MPa.", "17", "mm"), ("It took 17 m/s².", "17", "m/s"), ("It took 17 m/s^2.", "17", "m/s"),
+            ("It crept 17 °C/min/m.", "17", "°C/min"), ("17 g/cm^3 is it.", "17", "g"), ("It holds 17 kg/cm.", "17", "kg"), ("It holds 17 kg per cm.", "17", "kg"),
+            ("It tears at 17 kN per m.", "17", "kN"), ("It tears at 17 kN per metre.", "17", "kN"), ("Къса се при 17 kN на метър.", "17", "kN"), ("It wears 17 mm cubed.", "17", "mm"),
+            ("It gives 17 h·MPa.", "17", "h"), ("It lasts 17 min/mm.", "17", "min"), ("It is 17 t/m2.", "17", "t"), ("17 bar·s came.", "17", "bar"), ("It is 17 MPa√m.", "17", "MPa"),
+            ("It is 17 MPa.m.", "17", "MPa"), ("It is 17 MPa m^0.5.", "17", "MPa"), ("It is 17 MPa%.", "17", "MPa"), ("It is 17 mm%.", "17", "mm"),
+            ("Bend it at 17 degrees.", "17", "°C"), ("Use 17 % cork by volume change.", "17", "vol%"),
+        ):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.plan, text, setting("amount", number, unit))
+
+    def test_unit_of_the_next_quantity_is_not_borrowed(self):
+        both = (setting(), setting("room", "23", "°C"))
+        for text in ("Elongation 165\n23 °C in the room.", "Elongation was 165.\n23 °C in the room.", "Elongation was 165. 23 °C in the room.", "Elongation 165, 23 °C."):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.plan, text, *both)
+        self.assertRefused("UNSOURCED_NUMBER", self.plan, "Elongation 165 and 23 °C.", *both)
+        ends = (setting("size_min", "17", "mm"), setting("size_max", "19", "mm"))
+        for text in ("Keep the fraction between 17 and 19 mm.", "Остави зърната между 17 и 19 мм.", "Keep 17-19 mm.", "Keep 17 to 19 mm."):
+            with self.subTest(text):
+                self.plan(text, *ends)
+        steps = [setting("press_time", n, "min") for n in ("17", "18", "19")]
+        self.plan("Press for 17, 18 and 19 min.", *steps)
+        self.plan("Пресовай 17, 18 или 19 мин.", *steps)
+
+    def test_named_authors_are_a_source(self):
+        for text in ("Smith et al. pressed cork at 165 °C.", "Gil et al. used 165 °C for cork.", "Dr. Gil's paper, ref. A, pressed at 165 °C."):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.plan, text, setting())
+
+    def test_batch_name_hides_no_number(self):
+        self.lab_result(batch="C9-1 gave 155 %")
+        with self.assertRaises(RubberlabError):
+            self.propose(result="Batch C9-1 gave 155 % in our lab.", settings=[setting(batch="C9-1 gave 155 %")])
+
+    def test_more_honest_wordings(self):
+        for text, number, unit in (
+            ("Use 17 % binder by weight.", "17", "wt%"), ("Use 17 % cork granules by volume.", "17", "vol%"), ("Използваме 17 % свързващо по маса.", "17", "wt%"),
+            ("Hold the relative humidity at 87 % for it.", "87", "% RH"), ("Въздух с влажност 87 % за него.", "87", "% RH"), ("Run 17 freeze-thaw cycles.", "17", "cycles"),
+            ("Pull 17 tensile specimens.", "17", "pieces"), ("Weigh 717 grams of mix.", "717", "g"), ("Сложи 717 грама смес.", "717", "g"), ("Вземи 17 килограма корк.", "17", "kg"),
+            ("Пресовай при 117 градуса по Целзий.", "117", "°C"), ("Press at 117 degrees C.", "117", "°C"), ("Press 17 sheets.", "17", "pieces"), ("Изрежи 17 пробни тела.", "17", "pieces"), ("Изрежи 17 образци.", "17", "pieces"),
+            ("Stir at 1700 r/min.", "1700", "rpm"), ("Use a tip speed of 17 m/s.", "17", "m/s"), ("Cool at 17 °C/min.", "17", "°C/min"), ("Use an NCO/OH ratio of 1.07 here.", "1.07", "ratio"),
+            ("Съотношение NCO:OH 1,07 и готово.", "1.07", "ratio"), ("Use an isocyanate index of 107.", "107", "ratio"), ("Set the NCO index to 107.", "107", "ratio"),
+            ("Изоцианатен индекс 107.", "107", "ratio"), ("Use a mixing ratio of 1.07.", "1.07", "ratio"), ("Keep it at a relative humidity of 87 %.", "87", "% RH"), ("Press between release paper at 117 °C.", "117", "°C"),
+            ("Pull them at 517 mm/min and report the mean.", "517", "mm/min"), ("Keep the heat source at 117 °C.", "117", "°C"), ("Статично налягане 17 МПа.", "17", "MPa"),
+            ("Dry it 17 min at 100 %, then press.", "17", "min"),
+        ):
+            with self.subTest(text):
+                entry = self.plan(text, setting("amount", number, unit))
+                labels = ledger.show(self.db, entry_id=entry)["entry"]["number_labels"]["next_step"]
+                self.assertEqual(labels[0]["labels"], [f"our planned setting: amount, {unit}"])
+
+    def test_ratio_is_only_that_of_the_mix(self):
+        for text in ("The swelling ratio is 1.07.", "Reach a ratio of 1.07.", "NCO/OH ratio and 1.07 MPa."):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.plan, text, setting("nco_oh", "1.07", "ratio"))
+
+    def test_refusal_names_the_missing_unit_the_source_word_or_the_claim(self):
+        plan = {"view": "NEXT", "settings": [setting("binder", "17", "wt%")]}
+        self.assertIn("17 is in settings as wt%", self.message(next_step="Use 17 % binder.", **plan))
+        self.assertIn("'others'", self.message(next_step="As others, use 17 wt%.", **plan))
+        self.lab_result(batch="C9-1")
+        told = self.message(tried="We pressed at 165 °C and the sheet broke.", settings=[setting(batch="C9-1")])
+        self.assertIn("165 is a setting", told)
+        self.assertIn("'broke'", told)
+
+    def test_setting_that_was_not_matched_is_named_in_the_label(self):
+        entry = self.plan("Use 10 % cork or so.", setting("cork_share", "10", "wt%"))
+        self.assertEqual(
+            ledger.show(self.db, entry_id=entry)["entry"]["number_labels"]["next_step"][0]["labels"],
+            ["no value row: a target, a process fact or source text; the same number as our planned setting: cork_share, wt%"],
+        )
+
+    def test_long_texts_are_checked_in_linear_time(self):
+        for settings in ((), (setting(),)):
+            text = ("Press at 165 °C now. " if settings else "Press it well now 150. ") * 2500
+            with self.subTest(len(settings)):
+                start = time.perf_counter()
+                self.plan(text, *settings)
+                self.assertLess(time.perf_counter() - start, 5)
+
+    def test_planned_setting_is_not_yet_tried(self):
+        self.lab_result(batch="C9-1")
+        self.assertRefused("UNSOURCED_NUMBER", self.propose, tried="We pressed C9-1 at 165 °C.", settings=[setting()])
+
+    def test_batch_must_be_in_the_lab_records_of_this_candidate(self):
+        self.lab_result(batch="C1-1")
+        for batch in ("C9-1", "C1-1", "c9-1", "C9"):
+            with self.subTest(batch):
+                self.assertRefused("INVALID_ARGUMENTS", self.propose, settings=[setting(batch=batch)])
+
+    def test_units_and_names_come_from_closed_rules(self):
+        for bad in (
+            setting(unit="%"), setting(unit="kN/m"), setting(unit="Shore A"), setting(unit=None), setting(value_text=None), setting(code=None),
+            setting(code="elong"), setting(code="tensile"), setting(code="measured_temperature"), setting(code="Press 165"),
+            setting(value_text="about right"), setting(value_text="165 °C"), setting(value_text="1,037 x"),
+            {**setting(), "tag": "MEASURED"}, "165 °C",
+        ):
+            with self.subTest(bad), self.assertRaises(RubberlabError):
+                self.propose(settings=[bad])
+
+    def test_every_unit_is_known_to_code_and_database(self):
+        for unit in ledger.SETTING_UNITS:
+            with self.subTest(unit):
+                text = {"pieces": "Use 17 strips.", "ratio": "Use an NCO/OH ratio of 17."}.get(unit, f"Use 17 {unit} of it.")
+                self.plan(text, setting("amount", "17", unit))
+
+    def test_setting_feeds_no_calculation_and_no_verdict(self):
+        row = value(value_text="50", epistemic_tag="CALCULATED", calculation="35.9 + 14.1")
+        self.assertRefused("UNSOURCED_NUMBER", self.propose, values=[value(), row], settings=[setting(value_text="14.1")])
+        entry = self.plan("Press at 165 °C.", setting())
+        with self.assertRaises(RubberlabError):
+            ledger.verdict(self.db, "cork-judge", {"entry_id": entry, "verdict": "ACCEPT", "reason": "It reached 165 °C."})
+        ledger.verdict(self.db, "cork-judge", {"entry_id": entry, "verdict": "ACCEPT", "reason": "The plan is testable."})
+        self.assertEqual(len(ledger.show(self.db)["entries"][0]["settings"]), 1)
+
+    def test_database_guards_settings(self):
+        entry = self.plan("Press at 165 °C.", setting())
+        insert = "INSERT INTO cork_ledger_setting (setting_id, entry_id, setting_code, value_text, unit, batch_ref, created_at) VALUES (?, ?, 'x', '1', ?, ?, 'now')"
+        con = sqlite3.connect(self.db, isolation_level=None)
+        self.addCleanup(con.close)
+        for args in (("S1", entry, "%", None), ("S2", entry, "°C", "C9-77"), ("S3", entry, "°C", "")):
+            with self.subTest(args), self.assertRaises(sqlite3.IntegrityError):
+                con.execute(insert, args)
+        for sql in ("UPDATE cork_ledger_setting SET value_text = '9'", "DELETE FROM cork_ledger_setting", "REPLACE INTO cork_ledger_setting SELECT * FROM cork_ledger_setting"):
+            with self.subTest(sql), self.assertRaises(sqlite3.IntegrityError):
+                con.execute(sql)
+        ledger.verdict(self.db, "cork-judge", {"entry_id": entry, "verdict": "ACCEPT", "reason": "The plan is testable."})
+        with self.assertRaises(sqlite3.IntegrityError):
+            con.execute(insert, ("S4", entry, "°C", None))
 
 
 class TestSeed(CorkCase):
@@ -408,11 +636,6 @@ class TestPropose(CorkCase):
             with self.subTest(code):
                 self.assertRefused("EPISTEMIC_VIOLATION", self.propose, values=[value(property_code=code)])
 
-    def message(self, **changes):
-        with self.assertRaises(RubberlabError) as caught:
-            self.propose(**changes)
-        return caught.exception.message
-
     def test_pair_before_a_shared_power_must_be_that_of_the_source(self):
         of = ledger._Facts.of
         apart = of("The loss modulus was 0.2 × 10^6 Pa and the storage modulus 1.2 × 10^6 Pa in dry air.")
@@ -490,7 +713,7 @@ class TestPropose(CorkCase):
         self.assertIn("35.9 is not MEASURED", self.message(result="We measured 35.9 %."))
         self.assertIn("nothing is MEASURED", self.message(result="It was MEASURED."))
         self.assertIn("without its number", self.message(result="It missed the target of 150 %."))
-        self.assertIn("cannot be recorded yet", self.message(view="NEXT", next_step="Press at 165 °C."))
+        self.assertIn("go in settings", self.message(view="NEXT", next_step="Press at 165 °C."))
         with self.assertRaises(RubberlabError) as caught:
             ledger._check_stated("250,000", "cycles", "L1", ledger._Facts.of("After 250,000 cycles no crack was seen."))
         self.assertIn("write 250000", caught.exception.message)

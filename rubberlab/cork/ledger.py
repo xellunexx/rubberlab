@@ -10,10 +10,12 @@ import re
 import sqlite3
 import unicodedata
 import uuid
+from bisect import bisect_right
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from decimal import Decimal, DecimalException
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
@@ -24,9 +26,47 @@ from rubberlab.store import sqlite_store
 
 TEXT_FIELDS = ("hypothesis", "tried", "result", "why_failed", "next_step", "idea")
 PLAN_FIELDS = ("hypothesis", "next_step", "idea", "open_questions")
-ENTRY_KEYS = {"candidate_id", "view", "supersedes", "open_questions", "values", "new_evidence", *TEXT_FIELDS}
+ENTRY_KEYS = {"candidate_id", "view", "supersedes", "open_questions", "values", "settings", "new_evidence", *TEXT_FIELDS}
 VALUE_KEYS = {"property_code", "value_text", "unit", "epistemic_tag", "calculation", "evidence_id"}
+SETTING_KEYS = {"setting_code", "value_text", "unit", "batch_ref"}
 EVIDENCE_KEYS = {"evidence_id", "kind", "url", "quote", "read_level", "laboratory_result_id"}
+
+# Units of settings, as in migration 0011, with their writing in texts. No plain %, kN/m or Shore: those are units of results.
+_SHARE = (  # 18 % binder by weight, but not "18 % strength by weight"
+    r"%\s?(?:(?:cork|binder|granul\w*|fillers?|rubber|prepolymer|polyol|latex|resin|solvent|catalyst|plasti[cs]i[sz]er|crosslinker|additive|PU"
+    r"|корк\w*|свързващо|гранул\w*|пълнител|каучук|преполимер|полиол|латекс|смола|разтворител|катализатор|пластификатор|омрежител|добавка|ПУ) ){0,2}"
+)
+_KIND = (
+    r"(?:(?:freeze[- ]thaw|thermal|heating|flex(?:ing)?|fatigue|bending|compression|tensile|tear|test|cork|dumbbell|round|square|new|fresh|aged"
+    r"|пробни|опитни|нови|коркови|тънки) )?"
+)
+SETTING_UNITS = {
+    "°C": r"(?:°\s?[CС]|℃|degrees? C(?:elsius)?|градуса? (?:[CС]|по Целзий))", "MPa": "(?:MPa|МПа)", "bar": "(?:bar|бара?)", "kN": "(?:kN|кН)",
+    "t": r"(?:t|tonnes?|т(?!\.\s?е)|тона?)", "s": r"(?:s|sec|seconds?|сек|секунд\w*)", "min": r"(?:min|minutes?|мин|минут\w*)",
+    "h": r"(?:h|hrs?|hours?|ч|час\w*)", "days": "(?:d|days?|ден|дни|дена)", "µm": "(?:[µμ]m|мкм)", "mm": "(?:mm|мм)", "cm": "(?:cm|см)",
+    "mm/min": r"(?:mm\s?/\s?min|мм\s?/\s?мин)", "m/s": r"(?:m\s?/\s?s|м\s?/\s?с)", "°C/min": r"°\s?[CС]\s?/\s?(?:min|мин)",
+    "rpm": r"(?:rpm|r\s?/\s?min|об\.?\s?/\s?мин|оборота(?:\s?/\s?мин| в минута))", "g": "(?:g|grams?|г|грама?)", "kg": "(?:kg|kilograms?|кг|килограма?)",
+    "g/m2": r"(?:g\s?/\s?m\^?2|г\s?/\s?м\^?2)", "kg/m3": r"(?:kg\s?/\s?m\^?3|кг\s?/\s?м\^?3)",
+    "vol%": rf"(?:(?:vol|об)\.?\s?%|{_SHARE}(?:by volume|vol|об|по обем))", "wt%": rf"(?:(?:wt|тегл)\.?\s?%|{_SHARE}(?:by weight|by mass|wt|тегл|по маса|по тегло))",
+    "phr": "phr", "% RH": r"%\s?(?:RH|relative humidity|(?:относителна )?влажност)", "ratio": "",
+    "cycles": rf"{_KIND}(?:cycles?|цик(?:ъл|л)\w*)",
+    "pieces": rf"{_KIND}(?:pieces|specimens|samples|strips|plaques|sheets|layers|dumbbells|проби|образеца|образци|ленти|плаки|листа|слоя|лопатки|тела)",
+}
+# 160-170 °C; 5, 10 and 20 min. Then the unit, which must not go on: 5 kN is not 5 kN/m, nor mm^3, nor min-1
+_MORE_NUMBERS = r"(?P<more>(?:[ \t]*(?:[-—−±/,]|,?[ \t]*\b(?:to|до|and|и|or|или)\b)[ \t]*\d+(?:[.,]\d+)?){0,8})"
+_UNIT_ENDS = (
+    r"(?![^\W_]|\^|\s?[/·⋅*]\s?[^\W\d_]|[-−]\d|\s?[%‰√]|\.[^\W\d_]| (?:per|cubed|squared|loss|change|swelling)\b"
+    r"| на (?:квадратен |кубичен )?(?:милиметър|сантиметър|метър|мм|см|м|минута|час|секунда)\b)"
+)
+_SETTING_AFTER = {unit: re.compile(rf"{_MORE_NUMBERS}[ \t]?-?{writing}{_UNIT_ENDS}") for unit, writing in SETTING_UNITS.items() if unit != "ratio"}
+_SETTING_AFTER["ratio"] = re.compile(rf"(?P<more>)(?!\s?{UNIT}|\s?[-—−±/:]\s?\d)")
+_PLAIN_PERCENT = re.compile(rf"{_MORE_NUMBERS}[ \t]?%{_UNIT_ENDS}")
+_HUMIDITY_BEFORE = re.compile(r"(?:\bhumidity|\bRH|\bвлажност(?:та)?)(?: (?:at|of|to|is|was|от|е|на|до))?[\s:=]*$", re.I)
+_RATIO_BEFORE = re.compile(
+    r"\b(?:(?:NCO(?:\s?[/:]\s?OH)?|isocyanate|mix(?:ing)?)[ -](?:ratio|index)|(?:изоцианатен|NCO) индекс|съотношение(?:то)? (?:на )?(?:NCO\s?[/:]\s?OH|смесване))"
+    r"(?: (?:of|at|to|is|was|от|е|на))?[\s:=]*$",
+    re.I,
+)
 
 _AGENT = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
 _EVIDENCE_ID = re.compile(r"[A-Z][A-Z0-9-]*")
@@ -43,11 +83,18 @@ _RESULT = re.compile(
     re.I,
 )
 _OUR_RESULT = re.compile(r"\b(?:получ|отчет|изпит|достиг|постиг|установ)\w*хме\b", re.I)
+_CONDITION = re.compile(r"tested|held|kept|изпит\w*", re.I)  # "we held it at 165 °C" tells what we did, not what came out
 _SOURCE = re.compile(
     r"\b(?:B\d{2}|literature|papers?|articles?|authors?|others|published|report(?:s|ed)?|sources?|et al"
     r"|литератур\w*|стати\w*|автор\w*|други|публик\w*|източни\w*)\b",
     re.I,
 )
+_NO_SOURCE = re.compile(  # words of _SOURCE that mean something else in a recipe
+    r"\b(?:release|sand|abrasive|filter|baking|silicone)[- ]?papers?\b|\b(?:heat|power|light|UV) sources?\b|\bстатичн\w*"
+    r"|\breport (?:the |their )?(?:mean|average|median|spread|result)s?\b",
+    re.I,
+)
+_SETTING_SENTENCE_END = re.compile(r"\n|(?<!\bal)(?<!\bref)(?<!\bet)(?<!\bDr)(?<!\bProf)(?<!\bд-р)(?<!\bпроф)[.!?]\s+(?=[A-ZА-Я])")
 _DENIAL = re.compile(
     r"(?:\b(?:not|never|no|none|nothing|neither|nor|without|instead of|rather than|не|няма\w*|без|вместо|нито|нищо)|n't)"
     r"(?: (?:a|an|any|the|of|it|this|that|is|are|was|were|been|be|to|as|yet|here|have|has|our|own|value|values|number|numbers|label|claim|claimed"
@@ -393,35 +440,127 @@ def _names_of(values: list[dict[str, Any]], *entry_ids: str | None) -> set[str]:
     for ev in (val["evidence"] for val in values if val.get("evidence")):
         lab = ev.get("laboratory_result", {})
         names |= {ev["evidence_id"], lab.get("batch_ref", ""), lab.get("result_id", "")}
-    return names
+    return {name for name in names if re.fullmatch(r"[\w.-]*", name)}  # "C9-1 gave 155 %" is no name
 
 
-def _check_text(field: str, text: str, known: _Facts, values: Iterable[dict[str, Any]], names: Iterable[str]) -> None:
+_FROM_TEN = re.compile(r"^10\s*-\s*(?=\d)")
+
+
+def _setting_facts(value_text: str) -> _Facts:
+    """The author knows that 10-15 is no 10^-15, so both writings of that range may be used."""
+    plain = same_dashes(clean(value_text))
+    return _Facts.of(plain, single=True) | _Facts.of(_FROM_TEN.sub("10 to ", plain), single=True)
+
+
+def _checked_settings(raw_settings: list[Any]) -> list[dict[str, Any]]:
+    """What we chose ourselves, each with its usable numbers under "facts"."""
+    settings = [_texts(raw, SETTING_KEYS, "settings") for raw in raw_settings]
+    for s in settings:
+        code = s["setting_code"] or ""
+        if not _PROPERTY.fullmatch(code) or _MEASURING.search(code.replace("_", " ")) or code in evidence.load_pack()["targets"]:
+            raise _bad(f"setting_code must be lower-case letters and underscores, like press_temperature, and no property of the material: {code!r}")
+        if s["unit"] not in SETTING_UNITS:
+            raise _bad(f"The unit of a setting must be one of {', '.join(SETTING_UNITS)}, not {s['unit']!r}; results go in values")
+        if not all(e.numbers for e in _stated(_FROM_TEN.sub("10 to ", same_dashes(s["value_text"] or "")))):
+            raise _bad(f"Write the setting plainly, like 165, 0.5, 10-15 or 70 ± 2, not {s['value_text']!r}")
+        s["facts"] = _setting_facts(s["value_text"])
+    return settings
+
+
+def _usable(settings: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
+    """A plan may name every setting, `tried` only those of a batch, and other texts none."""
+    return [s for s in settings if field in PLAN_FIELDS or field == "tried" and s["batch_ref"]]
+
+
+@lru_cache(maxsize=256)
+def _plain(text: str) -> str:
+    """The text as positions of expressions count it."""
+    return same_dashes(clean(text))
+
+
+def _settings_at(text: str, e: Expression, settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The settings this number can be: the same number with its unit beside it, also inside a range or list of the same setting."""
+    found = []
+    for s in settings:
+        if s["facts"].missing([e]):
+            continue
+        plain, unit = _plain(text), s["unit"]
+        before = plain[max(0, e.start - 60) : e.start]
+        after = _SETTING_AFTER[unit].match(plain, e.end)
+        if unit == "% RH" and not after and _HUMIDITY_BEFORE.search(before):
+            after = _PLAIN_PERCENT.match(plain, e.end)
+        if not after or unit == "ratio" and not _RATIO_BEFORE.search(before):
+            continue
+        more = after["more"]  # the two ends of a range may be two settings: size_min and size_max
+        ends = re.match(r"[ \t]*(?:[-—−]|(?:to|до)\b)", more) or re.match(r"[ \t]*(?:and|и)\b", more) and re.search(r"\b(?:between|между)\s*$", before, re.I)
+        same = {abs(n) for o in settings if o["unit"] == unit and (ends or o["setting_code"] == s["setting_code"]) for _, n in o["facts"].numbers}
+        if all(Decimal(n.replace(",", ".")) in same for n in re.findall(r"\d+(?:[.,]\d+)?", more)):
+            found.append(s)
+    return found
+
+
+@lru_cache(maxsize=16)
+def _sentence_starts(text: str) -> list[int]:
+    return [0, *(m.end() for m in _SETTING_SENTENCE_END.finditer(text)), len(text)]
+
+
+def _source_word(text: str, at: int) -> str:
+    """The word that makes the sentence at this place one about a source, or nothing."""
+    plain = _plain(text)
+    starts = _sentence_starts(plain)
+    i = max(1, bisect_right(starts, at, hi=len(starts) - 1))
+    word = _SOURCE.search(_NO_SOURCE.sub(lambda m: " " * len(m[0]), plain[starts[i - 1] : starts[i]]))
+    return word[0] if word else ""
+
+
+def _check_text(
+    field: str, text: str, known: _Facts, values: Iterable[dict[str, Any]], names: Iterable[str], settings: Iterable[dict[str, Any]] = ()
+) -> None:
     """Every number in free text must be known, and only our own results may be called so."""
     if any(unicodedata.category(char) == "No" for char in clean(text)):
         raise _bad(f"{field}: write fractions and circled numbers as plain decimals")
     found = expressions(text, names)
-    missing = known.missing(e for e in found if not (field == "why_failed" and _is_named_target(text, e)))
-    if missing:
+    chosen = _usable(list(settings), field)
+    open_numbers = [
+        e for e in found
+        if known.missing([e])
+        and not (field == "why_failed" and _is_named_target(text, e))
+        and not (_settings_at(text, e, chosen) and not _source_word(text, e.start))
+    ]
+    if open_numbers:
+        missing = [e.limit + e.text for e in open_numbers]
+        for e in open_numbers:
+            same = [s for s in chosen if not s["facts"].missing([e])]
+            if same and _settings_at(text, e, chosen):
+                word = _source_word(text, e.start)
+                raise RubberlabError("UNSOURCED_NUMBER", f"{field}: {e.text} is in settings, but its sentence names a source ({word!r}). Tell what we choose in a sentence of its own")
+            if same:
+                unit = same[0]["unit"]
+                how = "ratio needs the words NCO/OH ratio, isocyanate index or mixing ratio before it" if unit == "ratio" else f"write {e.text} {unit}"
+                raise RubberlabError("UNSOURCED_NUMBER", f"{field}: {e.text} is in settings as {unit}, but that unit does not stand beside it: {how}")
         if field in PLAN_FIELDS:
             hint = "Accepted targets and process facts are allowed here. Any other number needs a value row"
         elif field == "why_failed":
             hint = "An accepted target may stand here only as such, like: below the target of 150 %. Any other number needs a value row"
         elif field == "reason":
-            hint = "Use only numbers of the entry and its quotes, and name a target without its number"
+            hint = "Use only numbers of the entry and its quotes, and name a target or a setting without its number"
         else:
             hint = "Add a value row with evidence, and name a target without its number"
         raise RubberlabError(
             "UNSOURCED_NUMBER",
-            f"{field} has numbers without a value row: {', '.join(missing)}. {hint}. A setting of our own cannot be recorded yet",
+            f"{field} has numbers without a value row: {', '.join(missing)}. {hint}. Numbers that we choose ourselves go in settings: they"
+            " may stand in plans, and with the batch_ref of a tested batch also in tried, with the unit beside each (165 °C) and in a sentence"
+            " that names no source",
         )
+    for s in chosen:
+        known |= _Facts(pairs=s["facts"].pairs)
     for a, spread, b in _pairs(text, found) - known.pairs:
         if spread or not known.pairs.isdisjoint({(a, True, b), (b, True, a)}):
             raise RubberlabError("UNSOURCED_NUMBER", f"{field} joins two numbers that do not stand so in the source, as a range or as a mean ± spread")
-    _check_claims(field, text, values, names)
+    _check_claims(field, text, values, names, chosen)
 
 
-def _check_claims(field: str, text: str, values: Iterable[dict[str, Any]], names: Iterable[str]) -> None:
+def _check_claims(field: str, text: str, values: Iterable[dict[str, Any]], names: Iterable[str], settings: list[dict[str, Any]]) -> None:
     measured = _Facts.of(*(v["value_text"] for v in values if v["epistemic_tag"] == "MEASURED"), single=True)
     ours = measured | _Facts.of(
         *(v["value_text"] for v in values if v["epistemic_tag"] == "CALCULATED" and "laboratory_result" in (v["evidence"] or {})), single=True
@@ -434,11 +573,22 @@ def _check_claims(field: str, text: str, values: Iterable[dict[str, Any]], names
             continue
         sure = sure or field == "unit"
         about = numbers[i]
+        if result and all(_CONDITION.fullmatch(m[0]) for m in _RESULT.finditer(sentence)):
+            about = [e for e in about if not _settings_at(sentence, e, settings)]
+            if numbers[i] and not about:
+                continue
         if not about and (sure or field not in PLAN_FIELDS):  # then it speaks of the numbers around it
             near = [j for j in range(i + 1, len(sentences)) if numbers[j]][:1] + [j for j in (i - 1,) if j >= 0]
-            about = [e for j in near if not _SOURCE.search(sentences[j]) for e in numbers[j]]
+            about = [e for j in near if not _SOURCE.search(sentences[j]) for e in numbers[j] if not _settings_at(sentences[j], e, settings)]
         allowed = ours if result else measured
         other = allowed.missing(about)
+        ours_chosen = [e.text for e in numbers[i] if _settings_at(sentence, e, settings)]
+        if other and ours_chosen:
+            raise RubberlabError(
+                "EPISTEMIC_VIOLATION",
+                f"{field} says {claim!r}, as of our own result, but {', '.join(ours_chosen)} {'are settings' if ours_chosen[1:] else 'is a setting'}. Tell what was done in a sentence without"
+                f" {claim!r} (We pressed at 110 °C. The sheet broke.)",
+            )
         if other or sure and not allowed:
             raise RubberlabError(
                 "EPISTEMIC_VIOLATION",
@@ -470,7 +620,7 @@ def propose(db_path: Path, agent: str, body: dict[str, Any]) -> dict[str, Any]:
     _name(agent)
     if set(body) - ENTRY_KEYS:
         raise _bad(f"Unknown keys: {', '.join(sorted(set(body) - ENTRY_KEYS))}")
-    lists = ("open_questions", "values", "new_evidence")
+    lists = ("open_questions", "values", "settings", "new_evidence")
     entry = _texts({k: v for k, v in body.items() if k not in lists}, ENTRY_KEYS - set(lists), "entry")
     questions = _objects(body, "open_questions")
     if not all(isinstance(q, str) and q.strip() for q in questions):
@@ -478,6 +628,7 @@ def propose(db_path: Path, agent: str, body: dict[str, Any]) -> dict[str, Any]:
     asked = _texts({"open_questions": "\n".join(questions)}, {"open_questions"}, "entry")
     if entry["candidate_id"] is None:
         raise _bad("candidate_id is required")
+    settings = _checked_settings(_objects(body, "settings"))
     new_evidence = [_checked_evidence(db_path, raw) for raw in _objects(body, "new_evidence")]
     entry_id = f"CE-{uuid.uuid4().hex[:12].upper()}"
     now = sqlite_store._local_iso_now()
@@ -499,9 +650,9 @@ def propose(db_path: Path, agent: str, body: dict[str, Any]) -> dict[str, Any]:
         known = _Facts()
         for val in values:
             known |= val["facts"]
-        names = _names_of(values, entry["supersedes"])
+        names = _names_of(values, entry["supersedes"], *(s["batch_ref"] for s in settings))
         for field, text in {**{f: entry[f] for f in TEXT_FIELDS}, **asked}.items():
-            _check_text(field, text or "", known | _planned() if field in PLAN_FIELDS else known, values, names)
+            _check_text(field, text or "", known | _planned() if field in PLAN_FIELDS else known, values, names, settings)
         con.execute(
             "INSERT INTO cork_ledger_entry (entry_id, candidate_id, view, hypothesis, tried, result, why_failed, next_step,"
             " idea, open_questions, agent, supersedes, created_at) VALUES (:entry_id, :candidate_id, :view, :hypothesis,"
@@ -521,6 +672,12 @@ def propose(db_path: Path, agent: str, body: dict[str, Any]) -> dict[str, Any]:
                 " :epistemic_tag, :calculation, :evidence_id, :created_at)",
                 {**{key: val[key] for key in VALUE_KEYS}, "value_id": f"CV-{uuid.uuid4().hex[:12].upper()}", "entry_id": entry_id, "created_at": now},
             )
+        for s in settings:
+            con.execute(
+                "INSERT INTO cork_ledger_setting (setting_id, entry_id, setting_code, value_text, unit, batch_ref, created_at)"
+                " VALUES (:setting_id, :entry_id, :setting_code, :value_text, :unit, :batch_ref, :created_at)",
+                {**{key: s[key] for key in SETTING_KEYS}, "setting_id": f"CS-{uuid.uuid4().hex[:12].upper()}", "entry_id": entry_id, "created_at": now},
+            )
     return {"entry_id": entry_id}
 
 
@@ -535,12 +692,13 @@ def verdict(db_path: Path, judge: str, body: dict[str, Any]) -> dict[str, Any]:
         if row is None:
             raise RubberlabError("NOT_FOUND", f"Entry not found: {ruling['entry_id']}")
         if ruling["verdict"] == "ACCEPT":  # this reason is published with the entry; others may name the wrong number
-            values = _full_entry(con, row)["values"]
+            entry = _full_entry(con, row)
+            values = entry["values"]
             seen = _Facts()
             for val in values:
                 ev = val["evidence"] or {}
                 seen |= _Facts.of(val["value_text"] or "", single=True) | _Facts.of(ev.get("context", "")) | _sourced(ev)
-            names = _names_of(values, row["entry_id"], row["supersedes"])
+            names = _names_of(values, row["entry_id"], row["supersedes"], *(s["batch_ref"] for s in entry["settings"]))
             _check_text("reason", ruling["reason"] or "", seen, values, names)
         con.execute(
             "INSERT INTO cork_ledger_verdict (verdict_id, entry_id, judge, verdict, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -555,23 +713,40 @@ def _full_entry(con: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     entry["values"] = [dict(v) for v in con.execute("SELECT * FROM cork_ledger_value WHERE entry_id = ? ORDER BY rowid", (row["entry_id"],))]
     for val in entry["values"]:
         val["evidence"] = _evidence(con, val["evidence_id"]) if val["evidence_id"] else None
+    entry["settings"] = [dict(s) for s in con.execute("SELECT * FROM cork_ledger_setting WHERE entry_id = ? ORDER BY rowid", (row["entry_id"],))]
     entry["number_labels"] = _number_labels(entry)
     return entry
 
 
+def _no_row_label(e: Expression, settings: list[dict[str, Any]]) -> str:
+    same = [s["label"] for s in settings if not s["facts"].missing([e])]
+    return "no value row: a target, a process fact or source text" + (f"; the same number as {', '.join(same)}" if same else "")
+
+
 def _number_labels(entry: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Each number in the texts with the label of its value row, so that no wording can change what it is."""
+    """Each number in the texts with the label of its value row or setting, so that no wording can change what it is."""
     facts = [(_Facts.of(v["value_text"], single=True), f"{v['epistemic_tag']}, {v['evidence_id']}: {v['property_code']}, {v['unit']}") for v in entry["values"] if v["value_text"]]
-    names = _names_of(entry["values"], entry["entry_id"], entry["supersedes"])
+    settings = [
+        {
+            **s,
+            "facts": _setting_facts(s["value_text"]),
+            "label": f"our {'setting for batch ' + s['batch_ref'] if s['batch_ref'] else 'planned setting'}: {s['setting_code']}, {s['unit']}",
+        }
+        for s in entry["settings"]
+    ]
+    names = _names_of(entry["values"], entry["entry_id"], entry["supersedes"], *(s["batch_ref"] for s in settings))
     labels = {}
     for field in (*TEXT_FIELDS, "open_questions", "verdict_reason"):
         text = entry.get(field) or ""
-        found = expressions(text if isinstance(text, str) else "\n".join(text), names)
+        text = text if isinstance(text, str) else "\n".join(text)
+        found = expressions(text, names)
         if found:
             labels[field] = [
                 {
                     "number": e.limit + e.text,
-                    "labels": [label for fact, label in facts if not fact.missing([e])] or ["no value row: a target, a process fact or source text"],
+                    "labels": [label for fact, label in facts if not fact.missing([e])]
+                    + [s["label"] for s in _settings_at(text, e, _usable(settings, field))]
+                    or [_no_row_label(e, _usable(settings, field))],
                 }
                 for e in found
             ]

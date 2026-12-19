@@ -5,7 +5,7 @@
 ### Upgrade
 
 - Run `init-db` once on every existing database. Until then all commands answer `DB_NOT_INITIALIZED`, because
-  migrations `0009` and `0010` are new. Both only add tables, triggers, indexes and a view; no stored row changes.
+  migrations `0009`, `0010` and `0011` are new. They only add tables, triggers, indexes and a view; no stored row changes.
 
 ### Added
 
@@ -28,6 +28,12 @@
     text therefore cannot change what a number is. As a help to the author, `propose` and `verdict` also refuse the usual
     wordings that present a literature number as our own result ("we measured", "our plaque reached"). Name the source in
     such a sentence (`B03 reports 35.9 %`) and keep our own numbers in another one.
+  - Settings that we choose ourselves (press temperature, recipe, test speed) have their own list, `settings`, in the new
+    table `cork_ledger_setting` (migration `0011`). They are a choice, not a claim, so they have no tag and `show` labels
+    them `our planned setting` or `our setting for batch ...`. A planned one may stand only in plans. One with a
+    `batch_ref` may also stand in `tried`, and that batch must have a `laboratory_test` of the same candidate. None may
+    stand in `result`, `why_failed` or a verdict, in a sentence that names a source, or in a calculation. The unit comes
+    from a fixed list without plain `%`, `kN/m` and Shore, and must stand beside the number.
   - An entry is shown only after another agent accepts it. Corrections are new entries; old ones are never changed.
     If a correction later loses its `ACCEPT`, the original is shown again.
   - `fetch` reads only api.openalex.org and eutils.ncbi.nlm.nih.gov, and refuses retracted papers. A formula that exists only as a
@@ -60,6 +66,11 @@
 - The wording check on texts knows common phrases only. `number_labels` is what counts.
 - List numbers (`1. Press`), other benchmarks' ids and DOIs in free text count as numbers and are refused.
 - `the difference between 155 % and 35.9 %` can be stored as the range 155-35.9. Both numbers are real.
-- A setting we choose ourselves cannot be recorded yet, neither a new press temperature in a plan nor the recipe of our
-  own trial in `tried`. Do not store one as a laboratory result: it would be shown as `MEASURED`. `propose` accepts literature and
+- A setting is refused in a sentence with a known source word (`others`, `et al.`, `B03`), but a bare name (`Smith pressed
+  at 165 °C`) is not recognised. `2026 г.` can be taken for 2026 grams if such a setting exists.
+- A setting is what the author declares. The database checks that the batch exists, not that it was made that way, and
+  `MPa` or `kg/m3` can be a setting or a result, so the judge has to compare the name of a setting with the sentence.
+- A trial that gave no test at all (the plaque fell apart) needs a `laboratory_test` row before its settings can stand in
+  `tried`.
+- `propose` accepts literature and
   our own laboratory results as evidence, not yet supplier data sheets or simulations.
