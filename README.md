@@ -20,6 +20,16 @@ Every command emits one UTF-8 JSON object on stdout (`exit 0` on `"ok": true`; `
 - `add-lot --db <file> --lot-id <id> --grade-id <id> --supplier-lot <lot> [--coa-doc <doc_id>]` — register a lot linked to a grade and optional same-supplier COA.
 - `verify-documents --db <file>` — read-only check of all registered document files against stored SHA-256 (`MATCH`, `CHANGED`, `MISSING`).
 
+### Cork ledger
+
+Off unless `RUBBERLAB_ENABLE_CORK=1`. Run with `C:\Python312\python.exe -m rubberlab.cork <command> --db <file>`; same JSON and exit codes.
+
+- `seed` — load the candidates and literature benchmarks (idempotent).
+- `fetch --doi <doi> [--quote <text>]` — download an open paper, report where its text is stored and whether the quote is in it.
+- `propose --agent <name> --file <json>` — add an entry. Every number needs evidence. Write it plainly (`250000`), or exactly as the source has it when it can be read in two ways (`1,037`). Name the source of a literature number in its sentence (`B03 reports 35.9 %`). Our own settings cannot be recorded yet.
+- `verdict --judge <name> --file <json>` — `ACCEPT`, `REJECT` or `NEEDS_EVIDENCE`, never on your own entry.
+- `show [--pending | --entry <id>]` — accepted entries, ids waiting for a verdict, or one entry without its author. `number_labels` gives the tag, evidence, property and unit of each number in the texts.
+
 ## Hardening Error Codes
 
 - `DB_NOT_INITIALIZED` — database file is missing, empty, or missing a migration (never creates or modifies the file).

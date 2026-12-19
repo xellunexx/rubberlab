@@ -10,7 +10,7 @@ import json
 import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, NoReturn, Sequence
+from typing import Any, Callable, NoReturn, Sequence
 
 from rubberlab.domain.errors import RubberlabError
 from rubberlab.domain.units import canonical_decimal_str
@@ -85,6 +85,18 @@ def _parse_json_object(raw_text: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise RubberlabError("INVALID_JSON", "Formulation payload must be a JSON object")
     return payload
+
+
+def _read_json_file(file_path: Path) -> dict[str, Any]:
+    if not file_path.exists():
+        raise RubberlabError("FILE_NOT_FOUND", f"Input file not found: {file_path}")
+    if not file_path.is_file():
+        raise RubberlabError("INVALID_JSON", f"Input path is not a file: {file_path}")
+    try:
+        raw_text = file_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RubberlabError("INVALID_JSON", f"Invalid JSON input: {exc}") from exc
+    return _parse_json_object(raw_text)
 
 
 def _emit(payload: dict[str, Any]) -> None:
@@ -179,17 +191,7 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
     if cmd == "import-reference":
         return sqlite_store.import_reference(db_path)
     if cmd == "create":
-        file_path = Path(args.file)
-        if not file_path.exists():
-            raise RubberlabError("FILE_NOT_FOUND", f"Input file not found: {file_path}")
-        if not file_path.is_file():
-            raise RubberlabError("INVALID_JSON", f"Input path is not a file: {file_path}")
-        try:
-            raw_text = file_path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise RubberlabError("INVALID_JSON", f"Invalid JSON input: {exc}") from exc
-        payload = _parse_json_object(raw_text)
-        return sqlite_store.create_formulation(db_path, payload)
+        return sqlite_store.create_formulation(db_path, _read_json_file(Path(args.file)))
     if cmd == "show":
         rev = _parse_int_flag(args.revision, "--revision")
         return sqlite_store.show_formulation(db_path, args.formulation, rev)
@@ -242,10 +244,17 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    return run(_build_parser, _dispatch, argv)
+
+
+def run(
+    build_parser: Callable[[], _JsonArgumentParser],
+    dispatch: Callable[[argparse.Namespace], dict[str, Any]],
+    argv: Sequence[str] | None,
+) -> int:
     try:
-        parser = _build_parser()
-        args = parser.parse_args(list(argv) if argv is not None else sys.argv[1:])
-        result = _dispatch(args)
+        args = build_parser().parse_args(list(argv) if argv is not None else sys.argv[1:])
+        result = dispatch(args)
         _emit({"ok": True, **result})
         return 0
     except RubberlabError as exc:

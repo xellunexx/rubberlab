@@ -1,0 +1,943 @@
+{
+ "cork_floor": "at least 40 vol% cork",
+ "targets": {
+  "elong": {
+   "bg": "Удължение",
+   "en": "Elongation at break",
+   "op": ">=",
+   "target": 150,
+   "unit": "%",
+   "standard": "ISO 37",
+   "condition": "23 °C",
+   "why": "3.75 times the 40% that PU-bound granules were specified for and missed",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B24",
+    "B03"
+   ]
+  },
+  "tensile": {
+   "bg": "Якост на опън",
+   "en": "Tensile strength",
+   "op": ">=",
+   "target": 3.0,
+   "unit": "MPa",
+   "standard": "ISO 37",
+   "condition": "23 °C",
+   "why": "above the 1.70 MPa cork-chitosan panel and the 0.4-0.5 MPa granule spec",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B23",
+    "B24"
+   ]
+  },
+  "tear": {
+   "bg": "Съпротива на разкъсване",
+   "en": "Tear strength",
+   "op": ">=",
+   "target": 15,
+   "unit": "kN/m",
+   "standard": "ISO 34-1 (ASTM D624 as check)",
+   "condition": "23 °C",
+   "why": "between filled NR/SBR 9.10 and filled NR 18.50; no cork-composite value exists in the pack",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B09",
+    "B08"
+   ]
+  },
+  "flex": {
+   "bg": "Умора при огъване",
+   "en": "Flex fatigue",
+   "op": ">=",
+   "target": 100000,
+   "unit": "cycles without visible crack",
+   "standard": "ISO 132 (De Mattia)",
+   "condition": "23 °C, then -10 °C",
+   "why": "no benchmark found. Screening gate before it: no rupture on a 9 mm mandrel",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B45"
+   ]
+  },
+  "set": {
+   "bg": "Остатъчна деформация",
+   "en": "Compression set",
+   "op": "<=",
+   "target": 25,
+   "unit": "%",
+   "standard": "ISO 815-1",
+   "condition": "24 h at 70 °C, 25% strain",
+   "why": "about the level of filled NR (23.9%, ASTM D395; conditions differ)",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B10"
+   ]
+  },
+  "shock": {
+   "bg": "Възстановяване след удар",
+   "en": "Height recovery after impact",
+   "op": ">=",
+   "target": 90,
+   "unit": "%",
+   "standard": "repeat-impact method of B16; rebound by ISO 4662 reported beside it",
+   "condition": "23 °C",
+   "why": "above 82.7% for agglomerated cork and 28.57-36.5% for EPS",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B16",
+    "B36",
+    "B35"
+   ]
+  },
+  "hard": {
+   "bg": "Твърдост",
+   "en": "Hardness",
+   "op": "in",
+   "target": [
+    50,
+    70
+   ],
+   "unit": "Shore A",
+   "standard": "ISO 48-4",
+   "condition": "23 °C",
+   "why": "covers the 50-60 class of existing cork-rubber",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B40"
+   ]
+  },
+  "uv": {
+   "bg": "UV устойчивост",
+   "en": "UV: tensile and elongation retained",
+   "op": ">=",
+   "target": 80,
+   "unit": "%",
+   "standard": "ISO 4892-3",
+   "condition": "1000 h",
+   "why": "above the 57.7% kept by an unstabilised silicone; a TPU film fell to 62% elongation in 100 h",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B13",
+    "B12"
+   ]
+  },
+  "water": {
+   "bg": "Вода",
+   "en": "Tensile retained when wet (and uptake <= 10% by mass)",
+   "op": ">=",
+   "target": 80,
+   "unit": "%",
+   "standard": "ASTM D471 set-up, ISO 37 pull",
+   "condition": "28 days, 23 °C",
+   "why": "expanded cork keeps about 71-73% (calculated from B21) and takes up 9.2%",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B21",
+    "B20",
+    "B22"
+   ]
+  },
+  "freeze": {
+   "bg": "Замръзване-размразяване",
+   "en": "Freeze-thaw: tensile and elongation retained",
+   "op": ">=",
+   "target": 80,
+   "unit": "%",
+   "standard": "EN 12091 cycle, ISO 37 pull",
+   "condition": "100 cycles, water-saturated",
+   "why": "no benchmark found",
+   "basis": "ASSUMED",
+   "benchmarks": []
+  },
+  "heat": {
+   "bg": "Топлинно стареене",
+   "en": "Heat ageing: elongation retained",
+   "op": ">=",
+   "target": 75,
+   "unit": "%",
+   "standard": "ISO 188",
+   "condition": "168 h at 70 °C",
+   "why": "above unfilled NR, which keeps 67.5% after 96 h at 70 °C (calculated from B11)",
+   "basis": "ASSUMED",
+   "benchmarks": [
+    "B11"
+   ]
+  }
+ },
+ "process_facts": {
+  "P1": {
+   "text": "cure temperature moves strength: 66% at -10 °C, 210% at 50 °C of the 20 °C value",
+   "source": "https://doi.org/10.3390/polym12123022"
+  },
+  "P2": {
+   "text": "setting pressure 5-26 kPa had no effect; cure 40-70 °C",
+   "source": "https://doi.org/10.3390/ma17081925"
+  },
+  "P3": {
+   "text": "vulcanised at 150 and 180 °C",
+   "source": "https://doi.org/10.1038/s41598-022-11849-7"
+  },
+  "P4": {
+   "text": "vulcanised at 180 °C, 15 MPa",
+   "source": "https://doi.org/10.3390/ma16165596"
+  },
+  "P5": {
+   "text": "extruded at 240 °C",
+   "source": "https://doi.org/10.3390/polym15153291"
+  },
+  "P6": {
+   "text": "vulcanised at 120 °C, 10 min, 8 MPa",
+   "source": "https://doi.org/10.1021/acsomega.7b00904"
+  },
+  "P7": {
+   "text": "cured at 23 °C, 50% RH",
+   "source": "https://doi.org/10.3390/polym10070781"
+  },
+  "P8": {
+   "text": "hot-pressed at 160 °C",
+   "source": "https://doi.org/10.3390/polym18080954"
+  },
+  "P9": {
+   "text": "hot-pressed at 220 °C, 1.2 MPa",
+   "source": "https://doi.org/10.3390/ma15248725"
+  },
+  "P11": {
+   "text": "cork filler normally degrades between 200 and 250 °C",
+   "source": "https://doi.org/10.3390/polym15153291"
+  },
+  "P10": {
+   "text": "density 140-250 kg/m3 for PU-bound agglomerate",
+   "source": "https://doi.org/10.3390/polym11122118"
+  }
+ },
+ "candidates": [
+  {
+   "id": "C1",
+   "family": "PU 1K",
+   "chemistry": "Moisture-cure aromatic MDI prepolymer + cork granulate"
+  },
+  {
+   "id": "C2",
+   "family": "PU 2K",
+   "chemistry": "Polyether polyol + MDI, castable, + cork"
+  },
+  {
+   "id": "C3",
+   "family": "PU 2K",
+   "chemistry": "Aliphatic HDI/IPDI PU + cork"
+  },
+  {
+   "id": "C4",
+   "family": "Bio-polyol PU",
+   "chemistry": "Bio-based PO3G or castor polyol + MDI + cork"
+  },
+  {
+   "id": "C5",
+   "family": "Epoxy",
+   "chemistry": "Flexibilised BADGE epoxy + cork (negative control)"
+  },
+  {
+   "id": "C6",
+   "family": "NR latex",
+   "chemistry": "Sulfur-prevulcanised NR latex + cork"
+  },
+  {
+   "id": "C7",
+   "family": "NR/SBR",
+   "chemistry": "Dry NR/SBR compound + cork, sulfur vulcanised"
+  },
+  {
+   "id": "C8",
+   "family": "EPDM",
+   "chemistry": "EPDM + cork, sulfur + peroxide cure"
+  },
+  {
+   "id": "C9",
+   "family": "TPU",
+   "chemistry": "Polyether TPU + cork, melt compounded"
+  },
+  {
+   "id": "C10",
+   "family": "SEBS",
+   "chemistry": "SEBS TPE + cork, melt compounded"
+  },
+  {
+   "id": "C11",
+   "family": "Silicone",
+   "chemistry": "Addition-cure silicone + cork"
+  },
+  {
+   "id": "C12",
+   "family": "Bio adhesive",
+   "chemistry": "Soy protein + oxidised tannin + cork"
+  },
+  {
+   "id": "C13",
+   "family": "Bio + PU",
+   "chemistry": "Chitosan-PU hybrid + cork"
+  },
+  {
+   "id": "C14",
+   "family": "Silyl PU",
+   "chemistry": "Silane-terminated PU (NCO-free) + cork"
+  },
+  {
+   "id": "C15",
+   "family": "EPDM/PU 2-layer",
+   "chemistry": "PU-cork core (C1/C2) + thin UV-stable skin (EPDM or aliphatic PU)"
+  }
+ ],
+ "benchmarks": [
+  {
+   "id": "B01",
+   "property": "elongation at max stress",
+   "system": "TPU, 3D printed, in-plane (X)",
+   "value": "344.8 ± 4.9",
+   "unit": "%",
+   "conditions": "tensile, X orientation, 0% cork",
+   "source": "https://doi.org/10.3390/polym15153291",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "344.8 ± 4.9"
+   ]
+  },
+  {
+   "id": "B02",
+   "property": "maximum stress",
+   "system": "TPU + 3 wt% cork, in-plane (X)",
+   "value": "21.3 ± 1",
+   "unit": "MPa",
+   "conditions": "X orientation; strain at max stress 319.9 ± 32.5%",
+   "source": "https://doi.org/10.3390/polym15153291",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "21.3 ± 1",
+    "319.9 ± 32.5"
+   ]
+  },
+  {
+   "id": "B03",
+   "property": "strain at max stress",
+   "system": "TPU + 3 wt% cork, across layers (Z)",
+   "value": "35.9 ± 22.3",
+   "unit": "%",
+   "conditions": "Z orientation; neat TPU Z = 166.2 ± 38.6",
+   "source": "https://doi.org/10.3390/polym15153291",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "35.9 ± 22.3",
+    "166.2 ± 38.6"
+   ]
+  },
+  {
+   "id": "B04",
+   "property": "tear strength",
+   "system": "Polyester TPU, Ch=20%, r=1",
+   "value": "68.1",
+   "unit": "kN/m",
+   "conditions": "Shore A 51; tensile 8.37 MPa; elongation 732%",
+   "source": "https://doi.org/10.3390/ma13214991",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "| 51 | 17.3 | 8.37 | 68.1 | 3.05 | 732"
+   ]
+  },
+  {
+   "id": "B05",
+   "property": "tear strength",
+   "system": "Polyether TPU, Ch=30%, r=1",
+   "value": "34.9",
+   "unit": "kN/m",
+   "conditions": "Shore A 66; tensile 9.67 MPa; elongation 916%",
+   "source": "https://doi.org/10.3390/ma13214991",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "| 66 | 23.5 | 9.67 | 34.9 | 0.86 | 916"
+   ]
+  },
+  {
+   "id": "B06",
+   "property": "tear strength",
+   "system": "SEBS compound 1#",
+   "value": "53.1",
+   "unit": "kN/m",
+   "conditions": "Shore A 74.3; tensile 14.6 MPa; elongation 756%",
+   "source": "https://doi.org/10.3390/polym15122753",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "74.3 | 50.9 | 14.6 | 2.32 | 756 | 53.1"
+   ]
+  },
+  {
+   "id": "B07",
+   "property": "tear strength",
+   "system": "Addition-cure LSR + 3 phr amine-MQ",
+   "value": "36.7 ± 5.3",
+   "unit": "kN/m",
+   "conditions": "Shore A 44; tensile 8.9 MPa; elongation 703%",
+   "source": "https://doi.org/10.1021/acsomega.7b00904",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "8.9 ± 0.2 | 703 ± 60 | 36.7 ± 5.3 | 44 ± 1"
+   ]
+  },
+  {
+   "id": "B08",
+   "property": "tear strength",
+   "system": "NR + 50 phr CB N330, sulfur cured",
+   "value": "18.50 ± 1.16",
+   "unit": "N/mm",
+   "conditions": "Shore A 68.85; tensile 23.65 MPa; elongation 745%",
+   "source": "https://doi.org/10.1038/s41598-026-65435-2",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "23.65 ± 0.60",
+    "745.01 ± 5.00",
+    "18.50 ± 1.16"
+   ]
+  },
+  {
+   "id": "B09",
+   "property": "tear strength",
+   "system": "NR/SBR 25/75 + CB N330",
+   "value": "9.10 ± 1.00",
+   "unit": "N/mm",
+   "conditions": "tensile 15.52 MPa; elongation 471%",
+   "source": "https://doi.org/10.1038/s41598-026-65435-2",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "15.52 ± 1.86",
+    "471.39 ± 2.17",
+    "9.10 ± 1.00"
+   ]
+  },
+  {
+   "id": "B10",
+   "property": "compression set",
+   "system": "CB-filled NR (aromatic oil)",
+   "value": "23.9 ± 1.8",
+   "unit": "%",
+   "conditions": "Shore A 55.8; elongation 694%; ASTM D395",
+   "source": "https://doi.org/10.3390/polym15173599",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "26.0 ± 1.4 | 694 ± 36.2 | 55.8 ± 0.4 | 23.9 ± 1.8"
+   ]
+  },
+  {
+   "id": "B11",
+   "property": "elongation at break after heat ageing",
+   "system": "Unfilled NR",
+   "value": "1012 -> 683 -> 465",
+   "unit": "%",
+   "conditions": "fresh -> 70 °C/96 h -> 100 °C/96 h",
+   "source": "https://doi.org/10.1016/j.jare.2013.01.008",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "1012, {683}, [465]",
+    "70 °C for 96 h"
+   ]
+  },
+  {
+   "id": "B12",
+   "property": "tensile strength and elongation after 100 h UV",
+   "system": "TPU film",
+   "value": "about 5 MPa and 62%",
+   "unit": "MPa; %",
+   "conditions": "accelerated UV, ISO 4892-3",
+   "source": "https://doi.org/10.3390/polym18141778",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "dropped to approximately 5 MPa and 62%"
+   ]
+  },
+  {
+   "id": "B13",
+   "property": "tensile retention after UV",
+   "system": "Reference silicone rubber",
+   "value": "57.7",
+   "unit": "%",
+   "conditions": "1000 h UV; fresh 5.2 MPa, 116% elongation",
+   "source": "https://doi.org/10.3390/polym18222826",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "57.7% tensile-strength retention",
+    "after 1000 h"
+   ]
+  },
+  {
+   "id": "B14",
+   "property": "tensile strength",
+   "system": "CB-filled EPDM, S0.5-P1 cure",
+   "value": "over 32",
+   "unit": "MPa",
+   "conditions": "combined sulfur+peroxide",
+   "source": "https://doi.org/10.3390/ma16165596",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "(over 32 MPa)"
+   ]
+  },
+  {
+   "id": "B15",
+   "property": "permanent deformation",
+   "system": "Natural cork",
+   "value": "lower than 9",
+   "unit": "%",
+   "conditions": "after 80% compression",
+   "source": "https://doi.org/10.3390/polym14010134",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "permanent deformation lower than 9% after high deformations"
+   ]
+  },
+  {
+   "id": "B16",
+   "property": "dimensional recovery",
+   "system": "Agglomerated cork vs EPS",
+   "value": "82.7",
+   "unit": "%",
+   "conditions": "after impact; EPS 28.57-36.5%; HIC 385 vs 633-660",
+   "source": "https://doi.org/10.3390/polym14010134",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "dimensional recovery of 82.7%",
+    "HIC equal to 385"
+   ]
+  },
+  {
+   "id": "B17",
+   "property": "height recovery six months after compression",
+   "system": "Natural cork",
+   "value": "92 / 88",
+   "unit": "%",
+   "conditions": "by direction; not 100%",
+   "source": "https://doi.org/10.3390/polym18212722",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "92% against 88%"
+   ]
+  },
+  {
+   "id": "B18",
+   "property": "shear strength",
+   "system": "Agglomerated cork NL25 (PU binder, 250 kg/m3)",
+   "value": "0.75 ± 0.04",
+   "unit": "MPa",
+   "conditions": "",
+   "source": "https://doi.org/10.3390/polym11122118",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "NL25 | 1.92 ± 0.27 | 0.75 ± 0.04"
+   ]
+  },
+  {
+   "id": "B19",
+   "property": "DMA transition of the cork phase",
+   "system": "Agglomerated cork NL10/NL20/NL25",
+   "value": "11.75 / 10.90 / 15.80",
+   "unit": "°C",
+   "conditions": "tabulated as Tg; authors ascribe it to suberin melting; PU binder Tg about -45 °C",
+   "source": "https://doi.org/10.3390/polym11122118",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "NL10 | 11.75 ± 0.78",
+    "NL20 | 10.90 ± 2.12",
+    "NL25 | 15.80 ± 1.27",
+    "around -45 °C, ascribed to the glass transition of the polyurethane binder",
+    "ascribed to suberin melting"
+   ]
+  },
+  {
+   "id": "B20",
+   "property": "water absorption (immersion / capillarity)",
+   "system": "Expanded cork agglomerate 90-110 kg/m3",
+   "value": "9.2 / 1.9",
+   "unit": "%",
+   "conditions": "review value",
+   "source": "https://doi.org/10.3390/ma17174414",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "Water absorption (immersion) | (capillarity) | 9.2% | 1.9%"
+   ]
+  },
+  {
+   "id": "B21",
+   "property": "tensile strength dry -> 28 days wet",
+   "system": "Expanded cork agglomerate 90-110 kg/m3",
+   "value": "60.7-69.1 -> 44.4-49.0",
+   "unit": "kPa",
+   "conditions": "perpendicular to faces",
+   "source": "https://doi.org/10.3390/ma17174414",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "dry condition | wet condition (for 7 days) | wet condition (for 28 days) | 60.7–69.1 kPa | 58.5- 67.1 kPa | 44.4–49.0 kPa"
+   ]
+  },
+  {
+   "id": "B22",
+   "property": "water uptake after 56 days",
+   "system": "Cork + PU/chitosan (5-30 wt% of binder)",
+   "value": "up to 470",
+   "unit": "%",
+   "conditions": "182-188 kg/m3; stayed intact; contact angle 110-125°",
+   "source": "https://doi.org/10.1016/j.carbpol.2026.125536",
+   "read_level": "ABSTRACT",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "water uptake reaching up to 470%",
+    "56 days"
+   ]
+  },
+  {
+   "id": "B23",
+   "property": "tensile strength",
+   "system": "Cork panel, chitosan binder, hot-pressed",
+   "value": "1.70",
+   "unit": "MPa",
+   "conditions": "0.55 g/cm3, 4 mm",
+   "source": "https://doi.org/10.37763/wr.1336-4561/67.4.648660",
+   "read_level": "ABSTRACT",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "tensile strength of 1.70 MPa"
+   ]
+  },
+  {
+   "id": "B24",
+   "property": "specified minimum tensile / elongation (not reached at 20 °C)",
+   "system": "PU-bound recycled SBR granules",
+   "value": "0.4-0.5 / 40",
+   "unit": "MPa; %",
+   "conditions": "20 °C, 50% RH",
+   "source": "https://doi.org/10.3390/polym12123022",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "target values of 0.4~0.5 MPa and 40%"
+   ]
+  },
+  {
+   "id": "B25",
+   "property": "tensile strength vs cure temperature",
+   "system": "PU-bound recycled SBR granules",
+   "value": "66% at -10 °C; 210% at 50 °C",
+   "unit": "% of 20 °C value",
+   "conditions": "7-day cure",
+   "source": "https://doi.org/10.3390/polym12123022",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "In the case of curing at −10 ± 2 °C, the tensile strength decreased to 66% on average, ranging from 55% to 70%, compared with that for curing at 20 ± 2 °C",
+    "For curing at 50 ± 2 °C, the tensile strength increased to 210% on average"
+   ]
+  },
+  {
+   "id": "B26",
+   "property": "flexural strength",
+   "system": "PU-bound tyre granules, four-fraction blend",
+   "value": "1.940",
+   "unit": "MPa",
+   "conditions": "20% binder by rubber mass, 28 d; epoxy fine 2.210",
+   "source": "https://doi.org/10.3390/polym18202599",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "Polyurethane | K4-Four-fraction blend | 6.290 | 1.940"
+   ]
+  },
+  {
+   "id": "B27",
+   "property": "impact strength change vs neat",
+   "system": "Rosin epoxy + 3% cork + 1% nanocellulose",
+   "value": "+149.07",
+   "unit": "%",
+   "conditions": "flexural strength and modulus fall above 3% cork",
+   "source": "https://doi.org/10.3390/polym14235064",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "an increase of 149.07% compared to the neat epoxy",
+    "reduced when the content of cork particles was relatively high (>3%)"
+   ]
+  },
+  {
+   "id": "B28",
+   "property": "modulus at 25 °C",
+   "system": "Flexible epoxy, 30/70 epoxy/F127 triblock",
+   "value": "1.75 × 10^8",
+   "unit": "Pa",
+   "conditions": "Tg -17.97 °C",
+   "source": "https://doi.org/10.3390/ma9060449",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "30% | 15.5 | 1.75 × 10^8 | -17.97 | 30/70"
+   ]
+  },
+  {
+   "id": "B29",
+   "property": "Young's modulus",
+   "system": "Cork-bamboo-latex, compression moulded",
+   "value": "0.037",
+   "unit": "MPa",
+   "conditions": "0.65 g/cm3; commercial agglomerated stopper 0.033 MPa, 0.37 g/cm3",
+   "source": "https://doi.org/10.31258/jamt.4.1.11-17",
+   "read_level": "ABSTRACT",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "from 0.033 MPa to 0.037 MPa"
+   ]
+  },
+  {
+   "id": "B30",
+   "property": "wet shear strength at 63 °C",
+   "system": "Soybean meal + laccase-oxidised tannin (plywood)",
+   "value": "0.85",
+   "unit": "MPa",
+   "conditions": "hot-press 160 °C",
+   "source": "https://doi.org/10.3390/polym18080954",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "wet shear strength of 0.85 MPa at 63 °C"
+   ]
+  },
+  {
+   "id": "B31",
+   "property": "wet bonding strength",
+   "system": "Tannin-sucrose (plywood)",
+   "value": "0.98",
+   "unit": "MPa",
+   "conditions": "hot-press 220 °C, 1.2 MPa",
+   "source": "https://doi.org/10.3390/ma15248725",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "2.08 and 0.98 MPa"
+   ]
+  },
+  {
+   "id": "B32",
+   "property": "wet shear strength",
+   "system": "Soy protein adhesive + DES/dopamine-modified cork",
+   "value": "1.15",
+   "unit": "MPa",
+   "conditions": "fracture toughness +111.8%",
+   "source": "https://doi.org/10.1021/acsaenm.5c01023",
+   "read_level": "ABSTRACT",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "wet shear strength of 1.15 MPa"
+   ]
+  },
+  {
+   "id": "B33",
+   "property": "elongation at break",
+   "system": "Moisture-cure silane-terminated PU sealant (NCO/OH 1.5)",
+   "value": "71.35",
+   "unit": "%",
+   "conditions": "tensile 1.56 N/mm2",
+   "source": "https://doi.org/10.3390/polym10070781",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "SPUR-1-F | NCO/OH = 1.5 | 1.56 | 71.35"
+   ]
+  },
+  {
+   "id": "B34",
+   "property": "elongation at break",
+   "system": "NR gum",
+   "value": "810",
+   "unit": "%",
+   "conditions": "tensile 20.38 MPa; Tg (tan delta) -43.74 °C",
+   "source": "https://doi.org/10.3390/polym12040814",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "The elongation at break of neat NR and NR–CNF 2 phr composite is 810% and 799%, respectively",
+    "20.38 ± 0.44",
+    "-43.74"
+   ]
+  },
+  {
+   "id": "B35",
+   "property": "resilience",
+   "system": "PU elastomer with reactive additive (PU0 -> PU20)",
+   "value": "28 -> 47",
+   "unit": "%",
+   "conditions": "",
+   "source": "https://doi.org/10.1038/s41598-025-32349-4",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "PU0 (28%) to PU20 (47%)"
+   ]
+  },
+  {
+   "id": "B36",
+   "property": "rebound (ISO 4662)",
+   "system": "TPU compound, control",
+   "value": "28 ± 0.14",
+   "unit": "%",
+   "conditions": "Shore A 83",
+   "source": "https://doi.org/10.3390/ma16155279",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "Elasticity, % | 28 ± 0.14"
+   ]
+  },
+  {
+   "id": "B37",
+   "property": "lignin loss at the surface",
+   "system": "Cork, 1 year outdoor exposure",
+   "value": "about 28",
+   "unit": "% of original lignin",
+   "conditions": "structure kept; surface suberin-enriched, lighter colour",
+   "source": "https://doi.org/10.1371/journal.pone.0301384",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "about 28% of the original lignin was removed"
+   ]
+  },
+  {
+   "id": "B38",
+   "property": "water absorption",
+   "system": "Cork processing waste",
+   "value": "177",
+   "unit": "%",
+   "conditions": "apparent density 340 kg/m3",
+   "source": "https://doi.org/10.3390/app12083844",
+   "read_level": "ABSTRACT",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "high-water absorption (177%)"
+   ]
+  },
+  {
+   "id": "B39",
+   "property": "moisture uptake at saturation",
+   "system": "Flax/PLA skins + cork core",
+   "value": "10.04 (B) / 34.33 (C)",
+   "unit": "%",
+   "conditions": "seawater, 1200 h; C has paper backing",
+   "source": "https://doi.org/10.3390/molecules26237295",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "8.22%, 10.04% and 34.33%"
+   ]
+  },
+  {
+   "id": "B40",
+   "property": "vulcanizate hardness class",
+   "system": "Cork-rubber (NR base compound)",
+   "value": "50-60",
+   "unit": "Shore A",
+   "conditions": "sulfur cure",
+   "source": "https://doi.org/10.1038/s41598-022-11849-7",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "hardness range between 50 and 60 Shore A"
+   ]
+  },
+  {
+   "id": "B41",
+   "property": "suberin share",
+   "system": "Cork cell wall",
+   "value": "40",
+   "unit": "% of mass",
+   "conditions": "lignin 24%, polysaccharides 19%, extractives 14%",
+   "source": "https://doi.org/10.3390/ma16103829",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "40% of the total weight, followed by 24% of lignin"
+   ]
+  },
+  {
+   "id": "B42",
+   "property": "Tg",
+   "system": "Polyester/MDI/BDO PU elastomer, neat",
+   "value": "-28.64",
+   "unit": "°C",
+   "conditions": "DMA",
+   "source": "https://doi.org/10.3390/ma16041703",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:43",
+   "needles": [
+    "Neat PU | -28.64"
+   ]
+  },
+  {
+   "id": "B44",
+   "property": "tensile strength and elongation at break, range over PO3G content",
+   "system": "PU from CO2-based carbonate diol + bio-based PO3G",
+   "value": "23.4 -> 4.5; 740 -> 335",
+   "unit": "MPa; %",
+   "conditions": "more PO3G lowers both",
+   "source": "https://doi.org/10.3390/ma18030603",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:47",
+   "needles": [
+    "decreasing from 23.4 MPa to 4.5 MPa",
+    "decreasing from 740% to 335%"
+   ]
+  },
+  {
+   "id": "B45",
+   "property": "flex pass criterion used",
+   "system": "Flexible cork panels, moisture-cure PU binder",
+   "value": "9",
+   "unit": "mm mandrel diameter",
+   "conditions": "must not rupture when flexed",
+   "source": "https://doi.org/10.34626/en4p-n745",
+   "read_level": "ABSTRACT",
+   "accessed": "2026-12-19 16:48",
+   "needles": [
+    "must not rupture when flexed on cylindrical mandrels with 9 mm diameter"
+   ]
+  },
+  {
+   "id": "B43",
+   "property": "Tg 0 h -> 300 h UV",
+   "system": "TPU film",
+   "value": "-47 -> -34",
+   "unit": "°C",
+   "conditions": "accelerated UV",
+   "source": "https://doi.org/10.3390/polym18141778",
+   "read_level": "FULL_TEXT_OPEN",
+   "accessed": "2026-12-19 16:44",
+   "needles": [
+    "UV aging 0 h film | -47 °C",
+    "UV aging 300 h film | -34 °C"
+   ]
+  }
+ ]
+}
