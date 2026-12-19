@@ -28,7 +28,16 @@ Off unless `RUBBERLAB_ENABLE_CORK=1`. Run with `C:\Python312\python.exe -m rubbe
 - `fetch --doi <doi> [--quote <text>]` — download an open paper, report where its text is stored and whether the quote is in it.
 - `propose --agent <name> --file <json>` — add an entry. Every number needs evidence. Write it plainly (`250000`), or exactly as the source has it when it can be read in two ways (`1,037`). Name the source of a literature number in its sentence (`B03 reports 35.9 %`). Numbers we choose ourselves go in `settings`: `{"setting_code": "press_temperature", "value_text": "165", "unit": "°C"}` for a plan, plus `"batch_ref": "C9-1"` for what was really done (text in `tried`). Write the unit beside the number.
 - `verdict --judge <name> --file <json>` — `ACCEPT`, `REJECT` or `NEEDS_EVIDENCE`, never on your own entry.
-- `show [--pending | --entry <id>]` — accepted entries, ids waiting for a verdict, or one entry without its author. `number_labels` gives the tag, evidence, property and unit of each number in the texts.
+- `show [--pending | --entry <id>]` — accepted entries, ids waiting for a verdict, or one entry without its author. `number_labels` says for each number in the texts what it is: the tag, evidence, property and unit of its value row, or our setting, or that it has no value row (a target, a process fact or source text). A label with `check:` names what the judge should look at.
+
+The web server has two read-only routes behind the same switch (404 when it is off; `cork_enabled` in `GET /api/v1/meta` tells a page without an error): `GET /api/v1/cork/ledger` gives the accepted entries as `show` does, and `GET /api/v1/cork/candidates` gives the candidates, targets, process facts and reviewed literature sources.
+
+For a page that shows them:
+
+- Take what a number is from its row, not from the sentence in `number_labels`: `epistemic_tag` and `evidence.kind` in `values`. A literature number is `LITERATURE` and usually `PREDICTED`; only our own laboratory result is `MEASURED`. `settings` are our choices: planned without `batch_ref`, used with it. Targets are assumptions (`basis`).
+- Show `number_labels` as a list under the text. They have no position, dashes are written as `-`, and those of `open_questions` are one list for all questions.
+- A candidate has no state of its own; it follows from its accepted entries.
+- `supersedes` names a corrected entry, which is no longer in the list.
 
 ## Hardening Error Codes
 

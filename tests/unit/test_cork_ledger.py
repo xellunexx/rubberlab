@@ -101,6 +101,78 @@ def setting(code="press_temperature", value_text="165", unit="°C", batch=None):
     return {"setting_code": code, "value_text": value_text, "unit": unit, "batch_ref": batch}
 
 
+class TestUnitOfAValue(CorkCase):
+    """150 % measured says nothing about 150 °C."""
+
+    def mine(self, number="150", unit="%", **changes):
+        own = {"evidence_id": "L1", "kind": "LAB_RESULT", "laboratory_result_id": self.lab_result(value_text=number, unit=unit)}
+        row = {"property_code": "elong", "value_text": number, "unit": unit, "epistemic_tag": "MEASURED", "evidence_id": "L1"}
+        return self.propose(values=[value(), row], new_evidence=[own], **changes)
+
+    def labels(self, entry, field):
+        return [(n["number"], n["labels"]) for n in ledger.show(self.db, entry_id=entry)["entry"]["number_labels"][field]]
+
+    def test_number_with_another_unit_is_not_labelled_measured(self):
+        entry = self.mine(view="NEXT", next_step="Вулканизиране при 150 °C. После 150 % и пак 150.")
+        plain = "no value row: a target, a process fact or source text"
+        own = ["MEASURED, L1: elong, %", "or an accepted target or process fact with the same number"]
+        self.assertEqual(self.labels(entry, "next_step"), [("150", [plain]), ("150", own), ("150", own)])
+
+    def test_target_is_not_labelled_measured(self):
+        entry = self.mine(view="NEXT", next_step="The target is 150 % elongation. Aim for an elongation of 150 %.")
+        (_, named), (_, loose) = self.labels(entry, "next_step")
+        self.assertEqual(named, ["no value row: a target, a process fact or source text"])
+        self.assertIn("or an accepted target or process fact with the same number", loose)
+        failed = self.propose(why_failed="It stayed below the target of 150 %.")
+        self.assertEqual(self.labels(failed, "why_failed")[0][1], ["no value row: a target, a process fact or source text"])
+
+    def test_result_with_another_unit_is_refused(self):
+        for text in ("Our C9-1 reached 150 MPa.", "C9-1 reached 150 °C.", "Издържа 150 kN/m.", "It lasted 150 cycles.", "It took 150 min.", "It is 150 Shore A."):
+            with self.subTest(text), self.assertRaises(RubberlabError) as caught:
+                self.propose(result=text, values=[value(value_text="35.9"), value(value_text="150", evidence_id="L1", epistemic_tag="MEASURED")],
+                             new_evidence=[{"evidence_id": "L1", "kind": "LAB_RESULT", "laboratory_result_id": self.lab_result(value_text="150")}])
+            self.assertIn("another unit", caught.exception.message)
+            self.assertEqual(caught.exception.code, "UNSOURCED_NUMBER")
+
+    def test_unit_after_a_list_makes_the_label_doubtful(self):
+        entry = self.mine(view="NEXT", next_step="Press at 150 and 165 °C.", settings=[setting()])
+        self.assertIn("MEASURED, L1: elong, %; check: after the list stands another unit", self.labels(entry, "next_step")[0][1])
+
+    def test_unusual_spaces_before_the_unit(self):
+        for space in ("\u00a0", "\u202f", "  "):
+            with self.subTest(repr(space)):
+                with self.assertRaises(RubberlabError) as caught:
+                    self.propose(result=f"It reached 35.9{space}MPa.")
+                self.assertIn("another unit", caught.exception.message)
+
+    def test_same_or_unknown_unit_stays_accepted(self):
+        for unit, text in (
+            ("%", "Our C9-1 reached 150 %."), ("%", "Our C9-1 reached 150 % by mass."), ("%", "Our C9-1 reached 150 percent."), ("%", "Our C9-1 gave 150 с корк."),
+            ("% retained", "Our C9-1 kept 150 %."), ("MPa", "Our C9-1 reached 150 МПа."), ("N/mm2", "Our C9-1 reached 150 MPa."), ("min", "Our C9-1 lasted 150 minutes."),
+            ("Shore A", "Our C9-1 gave 150 Shore A."), ("kg/m3", "It had 150 kg per m3."), ("kg/m3", "It had 150 kg m-3."), ("kg/m3", "Плътност 150 кг на м3."),
+            ("kg/m3", "Плътност 150 кг на кубически метър."), ("g/l", "It had 150 g per litre."), ("g/m2", "Нанос 150 г на м2."), ("MPa", "It was 150 N per mm2."), ("MPa", "It was 150 N mm-2."),
+            ("MPa", "Якост 150 Н на мм2."), ("kN/m", "It was 150 kN m-1."), ("mm/min", "Пълзи 150 mm в минута."), ("mm/min", "It crept 150 mm each minute."), ("%", "It took up 150 g per g."), ("MPa", "Strength 150 min, then max."), ("cycles", "Our C9-1 survived 150 freeze-thaw cycles."), ("kN/m", "Our C9-1 gave 150 kN/m."),
+        ):
+            with self.subTest(text):
+                own = {"evidence_id": f"L{len(text)}X{self.counts()['cork_evidence']}", "kind": "LAB_RESULT", "laboratory_result_id": self.lab_result(value_text="150", unit=unit)}
+                row = {"property_code": "elong", "value_text": "150", "unit": unit, "epistemic_tag": "MEASURED", "evidence_id": own["evidence_id"]}
+                entry = self.propose(result=text, values=[row], new_evidence=[own])
+                self.assertEqual(self.labels(entry, "result"), [("150", [f"MEASURED, {own['evidence_id']}: elong, {unit}"])])
+
+    def test_laboratory_row_comes_with_its_uncertainty_and_date(self):
+        made = sqlite_store.create_laboratory_test(self.db, batch_ref="C9-1", standard_code="CUSTOM", method_edition="ISO 37")
+        row = sqlite_store.add_laboratory_result(
+            self.db, test_id=made["laboratory_test"]["test_id"], replicate_no=1, metric_name="elong", value_text="150", unit="%", uncertainty_text="± 40"
+        )["result"]
+        entry = self.propose(
+            values=[value(), value(value_text="150", epistemic_tag="MEASURED", evidence_id="L1")],
+            new_evidence=[{"evidence_id": "L1", "kind": "LAB_RESULT", "laboratory_result_id": row["result_id"]}],
+        )
+        lab = ledger.show(self.db, entry_id=entry)["entry"]["values"][1]["evidence"]["laboratory_result"]
+        self.assertEqual(lab["uncertainty_text"], "± 40")
+        self.assertTrue(lab["recorded_at"])
+
+
 class TestSettings(CorkCase):
     """What we choose ourselves: planned without a batch, used with one. Never a result."""
 
@@ -259,6 +331,86 @@ class TestSettings(CorkCase):
             ledger.show(self.db, entry_id=entry)["entry"]["number_labels"]["next_step"][0]["labels"],
             ["no value row: a target, a process fact or source text; the same number as our planned setting: cork_share, wt%"],
         )
+
+    def used(self, text, *settings, **changes):
+        return self.propose(tried=text, settings=[{**s, "batch_ref": "C9-1"} for s in settings], **changes)
+
+    def assertDoubted(self, use, field, text, number, unit):
+        """Refused, or accepted with a label that tells the judge what to check."""
+        try:
+            entry = use(text, setting("amount", number, unit))
+        except RubberlabError as exc:
+            return self.assertEqual(exc.code, "UNSOURCED_NUMBER")
+        shown = ledger.show(self.db, entry_id=entry)["entry"]["number_labels"][field]
+        self.assertIn("; check: the sentence says '", [n for n in shown if n["number"] == number][-1]["labels"][0])
+
+    def test_literature_told_as_a_setting_is_refused_or_doubted(self):
+        self.lab_result(batch="C9-1")
+        for text, number, unit in (
+            ("Others pressed TPU with cork. They used 165 °C.", "165", "°C"), ("Други пресоват TPU с корк. Те използват 165 °C.", "165", "°C"),
+            ("Others, e.g. Gil, pressed cork at 165 °C.", "165", "°C"), ("The paper by L. Gil used 165 °C.", "165", "°C"), ("Статията на Л. Жил дава 165 °C.", "165", "°C"),
+            ("Авторите, напр. Силва, пресоват при 165 °C.", "165", "°C"), ("Според литературата (вж. Силва) се пресова при 165 °C.", "165", "°C"),
+            ("In an earlier study cork was pressed at 165 °C.", "165", "°C"), ("Earlier studies used 165 °C for TPU.", "165", "°C"),
+            ("Researchers in Portugal pressed cork at 165 °C.", "165", "°C"), ("A publication from Portugal gives 165 °C.", "165", "°C"),
+            ("A patent by Amorim claims 165 °C.", "165", "°C"), ("A thesis describes pressing at 165 °C.", "165", "°C"), ("A review gives 165 °C as usual.", "165", "°C"),
+            ("According to the datasheet it is processed at 190 °C.", "190", "°C"), ("The supplier recommends 190 °C for it.", "190", "°C"),
+            ("В едно изследване коркът е пресован при 165 °C.", "165", "°C"), ("Предишно проучване използва 165 °C.", "165", "°C"),
+            ("Учени от Португалия пресоват корк при 165 °C.", "165", "°C"), ("Според производителя се обработва при 190 °C.", "190", "°C"),
+            ("Според патент се пресова при 165 °C.", "165", "°C"), ("Previous work by Gil used 165 °C.", "165", "°C"),
+        ):
+            for use, field in ((self.used, "tried"), (self.plan, "next_step")):
+                with self.subTest(text, use=use.__name__):
+                    self.assertDoubted(use, field, text, number, unit)
+
+    def test_result_of_our_trial_told_as_a_setting_is_doubted(self):
+        self.lab_result(batch="C9-1")
+        for text, number, unit in (
+            ("We pressed at 5 MPa. In the pull test the strips broke at 5 MPa.", "5", "MPa"), ("Пресовахме при 5 MPa. При опъна лентите се скъсаха при 5 MPa.", "5", "MPa"),
+            ("We pulled the strips and they failed at 5 MPa.", "5", "MPa"), ("The pull test gave 5 MPa.", "5", "MPa"), ("Опънахме лентите и якостта беше 5 MPa.", "5", "MPa"),
+            ("We soaked the strips and they took up 10 wt% water.", "10", "wt%"), ("The sheet swelled by 2 mm in water.", "2", "mm"), ("We aged the strips and they lost 5 g.", "5", "g"),
+            ("The softening point was 60 °C.", "60", "°C"), ("The strength came out at 5 MPa.", "5", "MPa"), ("Якостта излезе 5 MPa.", "5", "MPa"), ("Лентите поеха 10 тегл.% вода.", "10", "wt%"),
+        ):
+            with self.subTest(text):
+                self.assertDoubted(self.used, "tried", text, number, unit)
+        for text in ("Our last plaque failed at 5.5 MPa, so add more binder.", "Последната партида издържа 5.5 MPa, затова я повтори."):
+            with self.subTest(text):
+                self.assertDoubted(self.plan, "next_step", text, "5.5", "MPa")
+        for code in ("tensile_strength", "strength", "water_uptake", "swelling", "mass_loss"):
+            with self.subTest(code):
+                self.assertRefused("INVALID_ARGUMENTS", self.used, "It was 5 MPa.", setting(code, "5", "MPa"))
+        self.plan("Pull at 517 mm/min.", setting("strength_test_speed", "517", "mm/min"))
+        self.plan("Hold it at 5.5 MPa.", setting("hold_stress", "5.5", "MPa"))
+
+    def test_honest_wordings_that_were_refused(self):
+        self.lab_result(batch="C9-1")
+        for text, number, unit in (
+            ("We used 117 g per plaque.", "117", "g"), ("We dried it for 17 min per side.", "17", "min"), ("Използвахме 17 % свързващо вещество по маса.", "17", "wt%"),
+            ("Пресовахме други три плочи при 175 °C.", "175", "°C"), ("We pressed the others at 175 °C.", "175", "°C"), ("We took cork from another source and pressed it at 175 °C.", "175", "°C"),
+            ("We pulled them at 517 mm/min according to ISO 37.", "517", "mm/min"), ("We held it at 165 °C. Others say nothing about it.", "165", "°C"),
+            ("We dried the granules. They stayed at 87 °C overnight.", "87", "°C"), ("We tested the strength of 17 strips.", "17", "pieces"), ("We tested tensile strength at 31 °C.", "31", "°C"),
+            ("Изпитахме якостта на 17 ленти.", "17", "pieces"), ("Проверихме твърдостта при 31 °C.", "31", "°C"), ("We loaded it to a stress of 5 MPa.", "5", "MPa"),
+            ("Изследвани бяха 17 проби.", "17", "pieces"), ("Изследването направихме при 31 °C.", "31", "°C"), ("For a pilot study we pressed C9-1 at 165 °C.", "165", "°C"),
+            ("We pulled 17 strips according to the standard ISO 37.", "17", "pieces"), ("Според рецептата пресовахме при 165 °C.", "165", "°C"),
+            ("We always report the mean of 17 strips.", "17", "pieces"), ("We repeated the method of B03. These strips were pulled at 517 mm/min.", "517", "mm/min"),
+            ("Others pressed colder. These plaques were pressed at 165 °C.", "165", "°C"), ("We pressed it at 165\u00a0°C.", "165", "°C"),
+        ):
+            with self.subTest(text):
+                self.used(text, setting("amount", number, unit))
+
+    def test_unit_that_goes_on_is_another_unit(self):
+        self.lab_result(batch="C9-1")
+        for text, number, unit in (
+            ("We coated it with 12 g per m2.", "12", "g"), ("We pressed with 5 kN per m2.", "5", "kN"), ("We used 12 g per litre.", "12", "g"), ("It had 350 kg per m3.", "350", "kg"),
+            ("It had 350 kg m-3.", "350", "kg"), ("Нанесохме 12 г на м2.", "12", "g"), ("Теглихме с 17 mm в минута.", "17", "mm"),
+        ):
+            with self.subTest(text):
+                self.assertRefused("UNSOURCED_NUMBER", self.used, text, setting("amount", number, unit))
+
+    def test_label_of_a_setting_follows_the_same_rules(self):
+        self.lab_result(batch="C9-1")
+        entry = self.used("B03 reports 35.9 mm there. We pressed 35.9 mm plates.", setting("width", "35.9", "mm"), values=[value(unit="mm")], result="It was flat.")
+        labels = [n["labels"] for n in ledger.show(self.db, entry_id=entry)["entry"]["number_labels"]["tried"]]
+        self.assertEqual(labels, [["PREDICTED, B03: elong, mm"], ["PREDICTED, B03: elong, mm", "our setting for batch C9-1: width, mm"]])
 
     def test_long_texts_are_checked_in_linear_time(self):
         for settings in ((), (setting(),)):

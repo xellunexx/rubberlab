@@ -14,6 +14,8 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from rubberlab.cli import _parse_json_object
+from rubberlab import cork
+from rubberlab.cork import ledger as cork_ledger
 from rubberlab.domain.errors import RubberlabError
 from rubberlab.domain.units import NON_RUBBER_FAMILIES, RUBBER_FAMILIES, canonical_decimal_str
 from rubberlab.engines import calibration as cal_engine
@@ -55,6 +57,7 @@ MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB hard cap
 _ERROR_STATUS: dict[str, int] = {
     "NOT_FOUND": HTTPStatus.NOT_FOUND,
     "FILE_NOT_FOUND": HTTPStatus.NOT_FOUND,
+    "CORK_DISABLED": HTTPStatus.NOT_FOUND,
     "ALREADY_EXISTS": HTTPStatus.CONFLICT,
     "DUPLICATE_GRADE": HTTPStatus.CONFLICT,
     "DUPLICATE_LOT": HTTPStatus.CONFLICT,
@@ -80,10 +83,22 @@ class RubberlabHTTPServer(ThreadingHTTPServer):
 
 class RubberlabRequestHandler(BaseHTTPRequestHandler):
     server: RubberlabHTTPServer
+    body_unread = False
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         # Quiet by default during tests and automated runs.
         pass
+
+    def _drop_body(self) -> None:
+        """Windows resets a connection that is closed with unread bytes, and the client loses the answer."""
+        length = self.headers.get("Content-Length") or ""
+        remaining = min(int(length), MAX_BODY_BYTES + 262144) if length.isdecimal() and len(length) < 20 else 0
+        try:
+            self.connection.settimeout(1)  # the body may never come
+            while remaining > 0 and (chunk := self.rfile.read1(min(remaining, 65536))):
+                remaining -= len(chunk)
+        except OSError:
+            pass
 
     def _send_bytes(self, status: int, content_type: str, data: bytes) -> None:
         self.send_response(status)
@@ -96,6 +111,9 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
         self.wfile.flush()
+        if self.body_unread:
+            self.body_unread = False
+            self._drop_body()
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = (_render_web_json(payload) + "\n").encode("utf-8")
@@ -112,14 +130,6 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
         if length < 0:
             raise RubberlabError("INVALID_JSON", "Negative Content-Length header")
         if length > MAX_BODY_BYTES:
-            # Drain bounded bytes so Windows TCP does not send RST before client reads 413
-            to_drain = min(length, MAX_BODY_BYTES + 262144)
-            remaining = to_drain
-            while remaining > 0:
-                chunk = self.rfile.read(min(remaining, 65536))
-                if not chunk:
-                    break
-                remaining -= len(chunk)
             self.close_connection = True
             raise RubberlabError(
                 "PAYLOAD_TOO_LARGE",
@@ -127,6 +137,7 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
             )
         if length == 0:
             return {}
+        self.body_unread = False
         raw = self.rfile.read(length)
         if len(raw) > MAX_BODY_BYTES:
             raise RubberlabError(
@@ -233,6 +244,7 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
                             "calibration",
                         ],
                         "engines_enabled": sim_orchestrator.engines_enabled(),
+                        "cork_enabled": cork.enabled(),
                         "solvers": sim_orchestrator.list_registered_solvers(),
                     },
                 )
@@ -712,6 +724,12 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True, **result})
                 return
 
+            if method == "GET" and subpath in ("/cork/ledger", "/cork/candidates"):
+                cork.require_enabled()
+                result = cork_ledger.show(db) if subpath == "/cork/ledger" else cork_ledger.candidates(db)
+                self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                return
+
             if method == "GET" and subpath == "/verify-documents":
                 result = sqlite_store.verify_documents(db)
                 self._send_json(HTTPStatus.OK, {"ok": True, **result})
@@ -761,6 +779,7 @@ class RubberlabRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self) -> None:  # noqa: N802
+        self.body_unread = True
         path = urlparse(self.path).path
         if path.startswith("/api/"):
             self._handle_api("POST")

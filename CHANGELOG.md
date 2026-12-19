@@ -9,6 +9,10 @@
 
 ### Added
 
+- Two read-only web routes for the cork ledger, behind `RUBBERLAB_ENABLE_CORK=1` (404 when it is off):
+  `GET /api/v1/cork/ledger` gives accepted entries only, with the label of each number. `GET /api/v1/cork/candidates` gives
+  candidates, targets, process facts and the reviewed literature sources, not sources that came with a proposal.
+  `GET /api/v1/meta` has `cork_enabled`.
 - Cork experiment ledger (`0009`, `rubberlab/cork/`), off unless `RUBBERLAB_ENABLE_CORK=1`. Commands:
   `python -m rubberlab.cork seed | fetch | propose | verdict | show`.
   - `seed` loads 15 candidates and 45 literature benchmarks, each with its verbatim quote.
@@ -41,6 +45,14 @@
 
 ### Fixed
 
+- Cork ledger: a number got the label of every value row with the same digits, so `150 °C` in a plan could read `MEASURED:
+  elongation, %`. Now the unit beside the number counts. A number with another unit than its value row is refused in `tried`,
+  `result` and `why_failed`, and in plans it does not get the label. A named target is never labelled as a value, and a number
+  in a plan that can also be a target says so.
+- Cork ledger: `show` gives the uncertainty and the recording date of a laboratory result, which it left out.
+- Cork targets: the Bulgarian names of the UV, water, freeze-thaw and heat ageing targets now say what is measured.
+- Web server: it answered some `POST` requests without reading their body. Windows then broke the connection, and about 1
+  in 20 such requests lost its answer. The server now answers, then reads the rest of the body for at most 1 second of silence.
 - `INSERT OR REPLACE` could overwrite rows in append-only tables through the store's connections, because SQLite
   skips delete triggers on `REPLACE` unless `recursive_triggers` is on. The store now turns it on for every writing
   connection. Six tables had no protection at all: `laboratory_result`, `material_property_value`,
@@ -66,8 +78,13 @@
 - The wording check on texts knows common phrases only. `number_labels` is what counts.
 - List numbers (`1. Press`), other benchmarks' ids and DOIs in free text count as numbers and are refused.
 - `the difference between 155 % and 35.9 %` can be stored as the range 155-35.9. Both numbers are real.
-- A setting is refused in a sentence with a known source word (`others`, `et al.`, `B03`), but a bare name (`Smith pressed
-  at 165 °C`) is not recognised. `2026 г.` can be taken for 2026 grams if such a setting exists.
+- A setting is refused in a sentence with a sure source word (`others`, `et al.`, `B03`). Words that only may tell of a
+  source or a result (`study`, `supplier recommends`, `broke at`, `strength was`) refuse nothing; the label then ends with
+  `check: the sentence says ...`. No list is complete: `Smith pressed at 165 °C` passes without such a note. `2026 г.` can
+  be taken for 2026 grams if such a setting exists.
+- Settings in `%` (compression, infill), `ml`, `Hz`, `mm/s` and degrees of angle have no unit yet. Tell them without the number.
+- A number is compared with the unit of its value row only when both units are known. `45 %` of cork and `45 %` of elongation
+  look the same.
 - A setting is what the author declares. The database checks that the batch exists, not that it was made that way, and
   `MPa` or `kg/m3` can be a setting or a result, so the judge has to compare the name of a setting with the sentence.
 - A trial that gave no test at all (the plaque fell apart) needs a `laboratory_test` row before its settings can stand in

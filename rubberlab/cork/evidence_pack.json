@@ -108,7 +108,7 @@
    ]
   },
   "uv": {
-   "bg": "UV устойчивост",
+   "bg": "UV: запазени якост на опън и удължение",
    "en": "UV: tensile and elongation retained",
    "op": ">=",
    "target": 80,
@@ -123,7 +123,7 @@
    ]
   },
   "water": {
-   "bg": "Вода",
+   "bg": "Запазена якост на опън в мокро състояние (и поемане до 10 % по маса)",
    "en": "Tensile retained when wet (and uptake <= 10% by mass)",
    "op": ">=",
    "target": 80,
@@ -139,7 +139,7 @@
    ]
   },
   "freeze": {
-   "bg": "Замръзване-размразяване",
+   "bg": "Замръзване-размразяване: запазени якост на опън и удължение",
    "en": "Freeze-thaw: tensile and elongation retained",
    "op": ">=",
    "target": 80,
@@ -151,7 +151,7 @@
    "benchmarks": []
   },
   "heat": {
-   "bg": "Топлинно стареене",
+   "bg": "Топлинно стареене: запазено удължение",
    "en": "Heat ageing: elongation retained",
    "op": ">=",
    "target": 75,

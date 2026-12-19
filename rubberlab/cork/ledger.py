@@ -34,7 +34,7 @@ EVIDENCE_KEYS = {"evidence_id", "kind", "url", "quote", "read_level", "laborator
 # Units of settings, as in migration 0011, with their writing in texts. No plain %, kN/m or Shore: those are units of results.
 _SHARE = (  # 18 % binder by weight, but not "18 % strength by weight"
     r"%\s?(?:(?:cork|binder|granul\w*|fillers?|rubber|prepolymer|polyol|latex|resin|solvent|catalyst|plasti[cs]i[sz]er|crosslinker|additive|PU"
-    r"|корк\w*|свързващо|гранул\w*|пълнител|каучук|преполимер|полиол|латекс|смола|разтворител|катализатор|пластификатор|омрежител|добавка|ПУ) ){0,2}"
+    r"|корк\w*|свързващо(?: вещество)?|лепило|гранул\w*|пълнител|каучук|преполимер|полиол|латекс|смола|разтворител|катализатор|пластификатор|омрежител|добавка|ПУ) ){0,2}"
 )
 _KIND = (
     r"(?:(?:freeze[- ]thaw|thermal|heating|flex(?:ing)?|fatigue|bending|compression|tensile|tear|test|cork|dumbbell|round|square|new|fresh|aged"
@@ -55,12 +55,26 @@ SETTING_UNITS = {
 # 160-170 °C; 5, 10 and 20 min. Then the unit, which must not go on: 5 kN is not 5 kN/m, nor mm^3, nor min-1
 _MORE_NUMBERS = r"(?P<more>(?:[ \t]*(?:[-—−±/,]|,?[ \t]*\b(?:to|до|and|и|or|или)\b)[ \t]*\d+(?:[.,]\d+)?){0,8})"
 _UNIT_ENDS = (
-    r"(?![^\W_]|\^|\s?[/·⋅*]\s?[^\W\d_]|[-−]\d|\s?[%‰√]|\.[^\W\d_]| (?:per|cubed|squared|loss|change|swelling)\b"
-    r"| на (?:квадратен |кубичен )?(?:милиметър|сантиметър|метър|мм|см|м|минута|час|секунда)\b)"
+    r"(?![^\W_]|\^|\s?[/·⋅*]\s?[^\W\d_]|[-−]\d|\s?[%‰√]|\.[^\W\d_]| (?:cubed|squared|loss|change|swelling)\b| (?:mm|cm|m|min|s|h)\s?\^?[-−]\d"
+    r"| per (?:square |cubic )?(?:mm|cm|m|met(?:re|er)s?|inch|min(?:ute)?|h(?:our)?|s(?:econd)?|k?g|l|lit(?:re|er)|%)(?:\^?[23])?\b"
+    r"| на (?:квадрат\w+ |кубич\w+ |кв\.? ?|куб\.? ?)?(?:милиметър|сантиметър|метър|литър|мм|см|м|л|минута|час|секунда)(?:\^?[23])?\b"
+    r"| в (?:минута|час|секунда)\b)"
 )
-_SETTING_AFTER = {unit: re.compile(rf"{_MORE_NUMBERS}[ \t]?-?{writing}{_UNIT_ENDS}") for unit, writing in SETTING_UNITS.items() if unit != "ratio"}
+_SETTING_AFTER = {unit: re.compile(rf"{_MORE_NUMBERS}[ \t]{{0,3}}-?{writing}{_UNIT_ENDS}") for unit, writing in SETTING_UNITS.items() if unit != "ratio"}
 _SETTING_AFTER["ratio"] = re.compile(rf"(?P<more>)(?!\s?{UNIT}|\s?[-—−±/:]\s?\d)")
 _PLAIN_PERCENT = re.compile(rf"{_MORE_NUMBERS}[ \t]?%{_UNIT_ENDS}")
+# To see that 150 °C is not the 150 % of a value row. All shares count as one unit, and an unknown unit as no difference.
+_UNIT_NAMES = {
+    **{unit: re.compile(writing) for unit, writing in SETTING_UNITS.items() if writing},
+    "%": re.compile("%"), "kN/m": re.compile(r"(?:kN|кН)\s?/\s?(?:m|м)"), "kPa": re.compile("(?:kPa|кПа)"), "GPa": re.compile("(?:GPa|ГПа)"),
+    "N": re.compile("[NН]"), "Shore A": re.compile(r"(?:Shore|Шор)\s?[AА]"),
+}
+_ONE_MORE = r"(?:[ \t]*(?:[-—−±]|\b(?:to|до)\b)[ \t]*\d+(?:[.,]\d+)?)?"
+_UNIT_BESIDE, _UNIT_AFTER_LIST = (
+    {unit: re.compile(rf"{numbers}[ \t]{{0,3}}-?{name.pattern}{_UNIT_ENDS}(?! (?:per|на) \d| (?:each|every)\b)") for unit, name in _UNIT_NAMES.items()}
+    for numbers in (_ONE_MORE, _MORE_NUMBERS)
+)
+_EXTREMES = re.compile(r"\b(?:max|mean|average|макс|средн)\w*", re.I)
 _HUMIDITY_BEFORE = re.compile(r"(?:\bhumidity|\bRH|\bвлажност(?:та)?)(?: (?:at|of|to|is|was|от|е|на|до))?[\s:=]*$", re.I)
 _RATIO_BEFORE = re.compile(
     r"\b(?:(?:NCO(?:\s?[/:]\s?OH)?|isocyanate|mix(?:ing)?)[ -](?:ratio|index)|(?:изоцианатен|NCO) индекс|съотношение(?:то)? (?:на )?(?:NCO\s?[/:]\s?OH|смесване))"
@@ -91,10 +105,38 @@ _SOURCE = re.compile(
 )
 _NO_SOURCE = re.compile(  # words of _SOURCE that mean something else in a recipe
     r"\b(?:release|sand|abrasive|filter|baking|silicone)[- ]?papers?\b|\b(?:heat|power|light|UV) sources?\b|\bстатичн\w*"
-    r"|\breport (?:the |their )?(?:mean|average|median|spread|result)s?\b",
+    r"|\breport (?:the |their )?(?:mean|average|median|spread|result)s?\b"
+    r"|\bдруги(?:те)? (?=(?:\w+ )?(?:плоч|плак|проб|парти|лент|лист|образ|смес|услови))|\b(?:from )?(?:another|a different|друг) (?:source|източник)\b"
+    r"|(?:\b(?:press|cure|dry|cut|pull|keep|test|leave|hold|heat)|\bwe \w+) (?:all )?the others\b",
     re.I,
 )
-_SETTING_SENTENCE_END = re.compile(r"\n|(?<!\bal)(?<!\bref)(?<!\bet)(?<!\bDr)(?<!\bProf)(?<!\bд-р)(?<!\bпроф)[.!?]\s+(?=[A-ZА-Я])")
+# Words in the sentence of a setting that the judge should look at. They refuse nothing: "study" and "strength of" also stand in
+# honest sentences about our own trial, and no list is complete.
+_DOUBT = re.compile(
+    _SOURCE.pattern
+    + r"|(?<!our )(?<!this )\bstud(?:y|ies)\b|\b(?:publications?|patents?|thes[ie]s|dissertations?|(?:a|the|one|recent) reviews?|researchers?|scientists?|(?:previous|earlier) work|data ?sheets?"
+    r"|(?:supplier|manufacturer|producer)s?(?:'s)? (?:recommend\w*|says?|states?|gives?|suggests?|advi[cs]es?|claims?|data)"
+    r"|according to (?!ISO|ASTM|EN\b|DIN|our|the plan)|според (?!ISO|ASTM|EN\b|DIN|БДС|наш|план)|по данни на"
+    r"|изследван\w*|проучван\w*|учени(?:те)?|патент\w*|дисертаци\w*|(?:производител|доставчик)\w* (?:препоръчва|дава|посочва|казва)\w*)",
+    re.I,
+)
+_NAMES_ON = re.compile(r"\s*(?:They|Their|Те|Техн\w*|Тяхн\w*)\b")  # goes on about the sentence before
+_SETTING_SENTENCE_END = re.compile(  # not after an abbreviation or an initial; the C of 165 °C is none
+    r"\n|(?<!\bal)(?<!\bref)(?<!\bet)(?<!\bDr)(?<!\bProf)(?<!\bд-р)(?<!\bпроф)(?<!\bнапр)(?<!\bвж)(?<!\bср)(?<!\bvs)(?<!\bfig)"
+    r"(?<!\.[a-zа-я])(?<!(?<!°)(?<!° )\b[A-ZА-Я])[.!?]\s+(?=[A-ZА-Я])"
+)
+# The same for words right before the number that tell what came out of the trial
+_CAME_OUT = re.compile(
+    r"\b(?:(?:broke|failed|tore|snapped|ruptured|gave|lost|swelled|shrank|gained|took up|absorbed|withstood|survived|came out|fell apart)(?: (?:at|by|up|to|about|only|over|after|a|an|of))*"
+    r"|(?:(?:скъса|издърж|разруши|набъбна|загуби)\w*|даде|пое(?:ха)?|излезе)(?: (?:се|при|с|до|около|от|на))*)[\s:=]*$",
+    re.I,
+)
+_PROPERTY_IS = re.compile(
+    r"\b(?:(?:strength|elongation|uptake|hardness|stress|modulus|softening point|melting point|swelling)(?: (?:was|is|of|at|about|only))+"
+    r"|(?:якост|удължение|твърдост|модул|водопоглъщане)\w*(?: (?:беше|бе|е|от|на|около))+)[\s:=]*$",
+    re.I,
+)
+_RESULT_NAMES = {"strength", "elongation", "uptake", "swelling", "loss", "hardness", "modulus"}
 _DENIAL = re.compile(
     r"(?:\b(?:not|never|no|none|nothing|neither|nor|without|instead of|rather than|не|няма\w*|без|вместо|нито|нищо)|n't)"
     r"(?: (?:a|an|any|the|of|it|this|that|is|are|was|were|been|be|to|as|yet|here|have|has|our|own|value|values|number|numbers|label|claim|claimed"
@@ -202,6 +244,18 @@ def writing(db_path: Path) -> Iterator[sqlite3.Connection]:
         con.close()
 
 
+@contextmanager
+def _reading(db_path: Path) -> Iterator[sqlite3.Connection]:
+    sqlite_store._ensure_initialized(db_path)
+    con = sqlite_store._connect(db_path)
+    try:
+        yield con
+    except sqlite3.Error as exc:
+        raise RubberlabError("DB_ERROR", f"Cork ledger read failed: {exc}") from exc
+    finally:
+        con.close()
+
+
 def _texts(body: Any, allowed: set[str], what: str) -> dict[str, str | None]:
     """Known keys with text or null only; blank text becomes null."""
     if not isinstance(body, dict) or set(body) - allowed:
@@ -259,7 +313,7 @@ def _evidence(con: sqlite3.Connection, evidence_id: str) -> dict[str, Any]:
     ev = {k: row[k] for k in row.keys() if row[k] is not None}
     if row["laboratory_result_id"]:
         lab = con.execute(
-            "SELECT r.result_id, r.metric_name, r.value_text, r.unit, r.replicate_no, t.batch_ref, t.standard_code, t.method_edition"
+            "SELECT r.result_id, r.metric_name, r.value_text, r.unit, r.uncertainty_text, r.replicate_no, r.created_at AS recorded_at, t.batch_ref, t.standard_code, t.method_edition"
             " FROM laboratory_result r JOIN laboratory_test t ON t.test_id = r.test_id WHERE r.result_id = ?",
             (row["laboratory_result_id"],),
         ).fetchone()
@@ -457,10 +511,10 @@ def _checked_settings(raw_settings: list[Any]) -> list[dict[str, Any]]:
     settings = [_texts(raw, SETTING_KEYS, "settings") for raw in raw_settings]
     for s in settings:
         code = s["setting_code"] or ""
-        if not _PROPERTY.fullmatch(code) or _MEASURING.search(code.replace("_", " ")) or code in evidence.load_pack()["targets"]:
+        if not _PROPERTY.fullmatch(code) or _MEASURING.search(code.replace("_", " ")) or code in evidence.load_pack()["targets"] or code.split("_")[-1] in _RESULT_NAMES:
             raise _bad(f"setting_code must be lower-case letters and underscores, like press_temperature, and no property of the material: {code!r}")
         if s["unit"] not in SETTING_UNITS:
-            raise _bad(f"The unit of a setting must be one of {', '.join(SETTING_UNITS)}, not {s['unit']!r}; results go in values")
+            raise _bad(f"The unit of a setting must be one of {', '.join(SETTING_UNITS)}, not {s['unit']!r}; results go in values, and a setting in another unit can be told only without its number")
         if not all(e.numbers for e in _stated(_FROM_TEN.sub("10 to ", same_dashes(s["value_text"] or "")))):
             raise _bad(f"Write the setting plainly, like 165, 0.5, 10-15 or 70 ± 2, not {s['value_text']!r}")
         s["facts"] = _setting_facts(s["value_text"])
@@ -475,7 +529,7 @@ def _usable(settings: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
 @lru_cache(maxsize=256)
 def _plain(text: str) -> str:
     """The text as positions of expressions count it."""
-    return same_dashes(clean(text))
+    return re.sub("[\u00a0\u2009\u202f]", " ", same_dashes(clean(text)))
 
 
 def _settings_at(text: str, e: Expression, settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -504,13 +558,46 @@ def _sentence_starts(text: str) -> list[int]:
     return [0, *(m.end() for m in _SETTING_SENTENCE_END.finditer(text)), len(text)]
 
 
-def _source_word(text: str, at: int) -> str:
-    """The word that makes the sentence at this place one about a source, or nothing."""
+def _sentence_of(text: str, at: int) -> tuple[str, str]:
+    """The sentence at this place and the one before it."""
     plain = _plain(text)
     starts = _sentence_starts(plain)
     i = max(1, bisect_right(starts, at, hi=len(starts) - 1))
-    word = _SOURCE.search(_NO_SOURCE.sub(lambda m: " " * len(m[0]), plain[starts[i - 1] : starts[i]]))
+    return plain[starts[i - 1] : starts[i]], plain[starts[i - 2] : starts[i - 1]] if i > 1 else ""
+
+
+def _source_word(text: str, at: int) -> str:
+    """The word that makes the sentence at this place one about a source, or nothing."""
+    word = _SOURCE.search(_NO_SOURCE.sub(" ", _sentence_of(text, at)[0]))
     return word[0] if word else ""
+
+
+def _doubt(text: str, at: int) -> str:
+    """What the judge should check before believing that this number is a setting."""
+    sentence, earlier = (_NO_SOURCE.sub(" ", s) for s in _sentence_of(text, at))
+    before = _plain(text)[max(0, at - 60) : at]
+    word = _DOUBT.search(sentence) or _NAMES_ON.match(sentence) and _DOUBT.search(earlier) or _CAME_OUT.search(before) or _PROPERTY_IS.search(before)
+    return f"; check: the sentence says {word[0].strip()!r}" if word else ""
+
+
+def _chosen_at(text: str, e: Expression, settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The settings that this number can be, unless its sentence names a source."""
+    found = _settings_at(text, e, settings)
+    return found if found and not _source_word(text, e.start) else []
+
+
+def _share(units: set[str]) -> set[str]:
+    return {"%" if unit in ("vol%", "wt%", "% RH") else unit for unit in units}
+
+
+def _other_unit(text: str, e: Expression, unit: str, writings: dict[str, re.Pattern] = _UNIT_BESIDE) -> bool:
+    """Whether a unit stands beside the number that is surely not the unit of the value row."""
+    plain, own = _plain(text), _plain(unit).strip()
+    there = _share({name for name, after in writings.items() if after.match(plain, e.end)})
+    row = {"%"} if own.startswith("%") else _share({name for name, writing in _UNIT_NAMES.items() if writing.fullmatch(own)})
+    if there == {"min"} and _EXTREMES.search(_sentence_of(text, e.start)[0]):
+        return False  # 4.8 min, 5.6 max
+    return bool(there and row) and there.isdisjoint(row)
 
 
 def _check_text(
@@ -521,11 +608,20 @@ def _check_text(
         raise _bad(f"{field}: write fractions and circled numbers as plain decimals")
     found = expressions(text, names)
     chosen = _usable(list(settings), field)
+    if field in ("tried", "result", "why_failed"):
+        rows = [v for v in values if v["value_text"] and v["facts"]]
+        for e in found:
+            same = [v for v in rows if not v["facts"].missing([e])]
+            if same and all(_other_unit(text, e, v["unit"]) for v in same) and not _chosen_at(text, e, chosen) and not _is_named_target(text, e):
+                raise RubberlabError(
+                    "UNSOURCED_NUMBER",
+                    f"{field}: {e.text} stands in values as {same[0]['property_code']}, {same[0]['unit']}, but here with another unit. Write the unit of the value row, or add a row for this number",
+                )
     open_numbers = [
         e for e in found
         if known.missing([e])
         and not (field == "why_failed" and _is_named_target(text, e))
-        and not (_settings_at(text, e, chosen) and not _source_word(text, e.start))
+        and not _chosen_at(text, e, chosen)
     ]
     if open_numbers:
         missing = [e.limit + e.text for e in open_numbers]
@@ -533,11 +629,14 @@ def _check_text(
             same = [s for s in chosen if not s["facts"].missing([e])]
             if same and _settings_at(text, e, chosen):
                 word = _source_word(text, e.start)
-                raise RubberlabError("UNSOURCED_NUMBER", f"{field}: {e.text} is in settings, but its sentence names a source ({word!r}). Tell what we choose in a sentence of its own")
+                raise RubberlabError(
+                    "UNSOURCED_NUMBER",
+                    f"{field}: {e.text} is in settings, but its sentence names a source ({word!r}). Tell what we choose in a sentence of its own, without this word",
+                )
             if same:
                 unit = same[0]["unit"]
                 how = "ratio needs the words NCO/OH ratio, isocyanate index or mixing ratio before it" if unit == "ratio" else f"write {e.text} {unit}"
-                raise RubberlabError("UNSOURCED_NUMBER", f"{field}: {e.text} is in settings as {unit}, but that unit does not stand beside it: {how}")
+                raise RubberlabError("UNSOURCED_NUMBER", f"{field}: {e.text} is in settings as {unit}, but that unit does not stand beside it, or goes on (g/m2): {how}")
         if field in PLAN_FIELDS:
             hint = "Accepted targets and process facts are allowed here. Any other number needs a value row"
         elif field == "why_failed":
@@ -723,9 +822,25 @@ def _no_row_label(e: Expression, settings: list[dict[str, Any]]) -> str:
     return "no value row: a target, a process fact or source text" + (f"; the same number as {', '.join(same)}" if same else "")
 
 
+def _value_labels(field: str, text: str, e: Expression, facts: list[tuple[_Facts, str, str]]) -> list[str]:
+    """The value rows this number can be. The same digits with another unit, or named as the target, are no value."""
+    if field in (*PLAN_FIELDS, "why_failed") and _is_named_target(text, e):
+        return []
+    labels = [
+        label + ("; check: after the list stands another unit" if _other_unit(text, e, unit, _UNIT_AFTER_LIST) else "")
+        for fact, unit, label in facts
+        if not fact.missing([e]) and not _other_unit(text, e, unit)
+    ]
+    return labels + ["or an accepted target or process fact with the same number"] if labels and field in PLAN_FIELDS and _planned().has(e) else labels
+
+
 def _number_labels(entry: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     """Each number in the texts with the label of its value row or setting, so that no wording can change what it is."""
-    facts = [(_Facts.of(v["value_text"], single=True), f"{v['epistemic_tag']}, {v['evidence_id']}: {v['property_code']}, {v['unit']}") for v in entry["values"] if v["value_text"]]
+    facts = [
+        (_Facts.of(v["value_text"], single=True), v["unit"], f"{v['epistemic_tag']}, {v['evidence_id']}: {v['property_code']}, {v['unit']}")
+        for v in entry["values"]
+        if v["value_text"]
+    ]
     settings = [
         {
             **s,
@@ -744,8 +859,8 @@ def _number_labels(entry: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             labels[field] = [
                 {
                     "number": e.limit + e.text,
-                    "labels": [label for fact, label in facts if not fact.missing([e])]
-                    + [s["label"] for s in _settings_at(text, e, _usable(settings, field))]
+                    "labels": _value_labels(field, text, e, facts)
+                    + [s["label"] + _doubt(text, e.start) for s in _chosen_at(text, e, _usable(settings, field))]
                     or [_no_row_label(e, _usable(settings, field))],
                 }
                 for e in found
@@ -755,9 +870,7 @@ def _number_labels(entry: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
 
 def show(db_path: Path, entry_id: str | None = None, pending: bool = False) -> dict[str, Any]:
     """Accepted entries; or the ids that wait for a first verdict; or one entry as the judge sees it, without its author."""
-    sqlite_store._ensure_initialized(db_path)
-    con = sqlite_store._connect(db_path)
-    try:
+    with _reading(db_path) as con:
         if pending:
             waiting = con.execute(
                 "SELECT entry_id FROM cork_ledger_entry WHERE entry_id NOT IN (SELECT entry_id FROM cork_ledger_verdict) ORDER BY rowid"
@@ -772,7 +885,20 @@ def show(db_path: Path, entry_id: str | None = None, pending: bool = False) -> d
             return {"entry": entry}
         rows = con.execute("SELECT * FROM cork_ledger_visible ORDER BY created_at, entry_id").fetchall()
         return {"entries": [_full_entry(con, row) for row in rows]}
-    except sqlite3.Error as exc:
-        raise RubberlabError("DB_ERROR", f"Cork ledger read failed: {exc}") from exc
-    finally:
-        con.close()
+
+
+def candidates(db_path: Path) -> dict[str, Any]:
+    """Candidates with the accepted targets, the process facts and the reviewed sources behind them."""
+    pack = evidence.load_pack()
+    reviewed = {(b["id"], b["source"], evidence.quote_of(b)) for b in pack["benchmarks"]}  # a proposal stores its evidence before a judge has seen it
+    with _reading(db_path) as con:
+        sources = con.execute(
+            "SELECT evidence_id, kind, url, quote, context, read_level, accessed_at FROM cork_evidence WHERE kind = 'LITERATURE' ORDER BY rowid"
+        )
+        return {
+            "candidates": [dict(row) for row in con.execute("SELECT candidate_id, binder_family, chemistry FROM cork_candidate ORDER BY rowid")],
+            "cork_floor": pack["cork_floor"],
+            "targets": pack["targets"],
+            "process_facts": pack["process_facts"],
+            "literature": [dict(row) for row in sources if (row["evidence_id"], row["url"], row["quote"]) in reviewed],
+        }
