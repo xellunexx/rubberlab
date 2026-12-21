@@ -1209,3 +1209,65 @@ input[type="range"] {
 @media (max-width: 640px) {
   .preset-grid, .kpi-4-grid, .delta-grid, .timeline-track { grid-template-columns: 1fr; }
 }
+
+/* Cork tab */
+.cork-head { display: flex; flex-wrap: wrap; gap: 10px 36px; align-items: end; justify-content: space-between; margin-bottom: 14px; }
+.cork-head h2 { margin: 0 0 4px; font-size: 20px; }
+.cork-head dl { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
+.cork-head dl div { display: flex; flex-direction: column-reverse; }
+.cork-head dt { color: var(--muted); font-size: 12.5px; }
+.cork-head dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cork-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.cork-grid > * { min-width: 0; }
+.cork-figure { position: sticky; top: 14px; }
+.cork-figure svg { display: block; width: 100%; height: auto; background: var(--bg); border-radius: 7px; }
+.cork-figure svg text { font: 13px var(--font-sans); fill: var(--muted); }
+.cork-segments, .cork-stages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
+.cork-segments button, .cork-stages button, .cork-views button {
+  background: transparent; color: var(--muted); border: 1px solid var(--border); border-radius: 7px;
+  min-height: 40px; padding: 6px 8px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.cork-stages button { text-align: left; border-width: 3px 0 0; border-radius: 0; }
+.cork-segments button:hover, .cork-stages button:hover, .cork-views button:hover { color: var(--text); background: var(--surface-elev); }
+.cork-segments button[aria-checked="true"], .cork-views button[aria-selected="true"] { color: var(--text); background: var(--surface-elev); border-color: #c89562; }
+.cork-stages button[aria-current="step"] { color: var(--text); border-color: #c89562; }
+.cork-note { min-height: 112px; }
+.cork-note p { margin: 0 0 8px; }
+.cork-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cork-views { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.cork-count { margin-left: 6px; font-family: var(--font-mono); font-size: 12px; }
+.cork-empty { padding: 22px 0; color: var(--muted); }
+.cork-candidate { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--border); }
+.cork-candidate h3, #cork-list > h3 { margin: 0 0 2px; font-size: 15px; }
+#cork-list > h3 { margin-top: 18px; }
+.cork-entry { margin-top: 12px; overflow-wrap: anywhere; }
+.cork-entry + .cork-entry { padding-top: 12px; border-top: 1px dashed var(--border); }
+.cork-entry h4 { margin: 12px 0 3px; font-size: 12.5px; color: var(--muted); }
+.cork-entry ul { margin: 0; padding-left: 18px; }
+.cork-text { margin: 0; white-space: pre-wrap; }
+.cork-short { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.cork-text + .btn { margin-top: 6px; }
+#tab-cork summary { cursor: pointer; padding: 10px 0; color: #bae6fd; }
+#tab-cork .data-table td { vertical-align: top; overflow-wrap: break-word; }
+.cork-targets strong, .cork-number, .cork-values th { white-space: nowrap; }
+.cork-source { min-height: 24px; background: #15263a; color: #9cc9f0; border: 0; border-radius: 4px; padding: 4px 7px; font: 12px var(--font-mono); cursor: pointer; }
+.cork-source:hover { background: #1d3855; }
+#tab-cork :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+#tab-cork dialog { background: var(--surface-elev); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); max-width: min(560px, calc(100vw - 32px)); padding: 18px 20px; }
+#tab-cork dialog::backdrop { background: rgba(4, 7, 11, 0.8); }
+#tab-cork dialog h3 { margin: 0 0 10px; }
+#tab-cork dialog dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 12px; }
+#tab-cork dialog dt { color: var(--muted); }
+#tab-cork dialog dd { margin: 0; overflow-wrap: anywhere; }
+#tab-cork dialog a { color: #9cc9f0; }
+@media (max-width: 1180px) {
+  .cork-figure svg text { font-size: 17px; }
+}
+@media (max-width: 1000px) {
+  .cork-grid { grid-template-columns: minmax(0, 1fr); }
+  .cork-figure { position: static; }
+}
+@media (max-width: 640px) {
+  .cork-figure svg text { font-size: 22px; }
+  .cork-note { min-height: 210px; }
+}

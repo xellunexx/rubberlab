@@ -35,6 +35,7 @@
       <button class="tab" data-tab="formulations" role="tab" aria-selected="false" data-i18n="tab_formulations">Рецептури</button>
       <button class="tab" data-tab="registry" role="tab" aria-selected="false" data-i18n="tab_registry">Регистър и проследимост</button>
       <button class="tab" data-tab="audit" role="tab" aria-selected="false" data-i18n="tab_audit">Съвместимост и одит</button>
+      <button class="tab hidden" data-tab="cork" role="tab" aria-selected="false" data-i18n="tab_cork">Корк</button>
     </nav>
 
     <div class="topbar-controls">
@@ -849,6 +850,9 @@
     </section>
 
     <!-- TAB 4: COMPATIBILITY & AUDIT -->
+    <!-- Cork ledger, filled by js/cork_panel.js; the tab shows only when the server has the switch on -->
+    <section id="tab-cork" class="tab-panel"></section>
+
     <section id="tab-audit" class="tab-panel">
       <div class="two-col-grid">
         <div class="card">

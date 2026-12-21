@@ -9,6 +9,7 @@ import { ScienceDrawer } from "./js/science_drawer.js";
 import { ModeBannerController } from "./js/mode_banner.js";
 import { LabCalibrationPanel } from "./js/lab_panel.js";
 import { ShopfloorWorkbench } from "./js/shopfloor.js";
+import { CorkPanel } from "./js/cork_panel.js";
 
 const PRESETS = {
   epdm_40mm_1k: {
@@ -86,6 +87,7 @@ let scienceDrawer = null;
 let modeBanner = null;
 let labPanel = null;
 let shopfloor = null;
+let corkPanel = null;
 let labInitialized = false;
 
 window.__RUBBERLAB_SIM_COUNT = 0;
@@ -675,6 +677,7 @@ function switchTab(target) {
   if (target === "formulations") loadFormulations();
   if (target === "registry") loadRegistry();
   if (target === "audit") loadAudit();
+  if (target === "cork") corkPanel.load();
 }
 
 async function init() {
@@ -685,7 +688,9 @@ async function init() {
     showToast,
     onOpenInLab: openShopfloorRecipeInLab,
   });
-  modeBanner = new ModeBannerController((mode) => {
+  corkPanel = new CorkPanel({ api, root: $("tab-cork") });
+  modeBanner = new ModeBannerController((mode, lang) => {
+    if (lang !== corkPanel.lang) return corkPanel.setLang(lang); // a new language is not a new mode: the tab stays
     if (mode === "LABORATORY") {
       switchTab("calibration");
     } else {
@@ -776,6 +781,7 @@ async function init() {
     const meta = await api("/api/v1/meta");
     const dbName = String(meta.db || "—").split(/[\\/]/).pop();
     $("db-pill").textContent = `база: ${dbName}`;
+    document.querySelector('.tab[data-tab="cork"]').classList.toggle("hidden", !meta.cork_enabled);
   } catch (_) {
     // Ignore if DB not yet initialized
   }

@@ -35,7 +35,9 @@ Research agents: start Claude Code in this folder with `RUBBERLAB_ENABLE_CORK=1`
 
 The web server has two read-only routes behind the same switch (404 when it is off; `cork_enabled` in `GET /api/v1/meta` tells a page without an error): `GET /api/v1/cork/ledger` gives the accepted entries as `show` does, and `GET /api/v1/cork/candidates` gives the candidates, targets, process facts and reviewed literature sources.
 
-For a page that shows them:
+With the switch on, the web page has a tab "Корк" that shows these answers: what was tried, why it failed, what is next, ideas, and the targets with their sources. It only reads. Its browser test is `tests/ui/test_ui_cork.py` (needs Playwright).
+
+For another page that shows them:
 
 - Take what a number is from its row, not from the sentence in `number_labels`: `epistemic_tag` and `evidence.kind` in `values`. A literature number is `LITERATURE` and usually `PREDICTED`; only our own laboratory result is `MEASURED`. `settings` are our choices: planned without `batch_ref`, used with it. Targets are assumptions (`basis`).
 - Show `number_labels` as a list under the text. They have no position, dashes are written as `-`, and those of `open_questions` are one list for all questions.

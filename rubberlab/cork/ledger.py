@@ -470,6 +470,7 @@ def _checked_values(con: sqlite3.Connection, raw_values: list[Any]) -> list[dict
     return values
 
 
+@lru_cache(maxsize=1)
 def _targets() -> _Facts:
     return _Facts.of(*(f"{t['op']} {t['target']}" for t in evidence.load_pack()["targets"].values()), any_limit=True)
 
@@ -480,6 +481,7 @@ def _is_named_target(text: str, e: Expression) -> bool:
     return _targets().has(e) and bool(_TARGET_BEFORE.search(text[: e.start]) or _TARGET_AFTER.match(text, e.end))
 
 
+@lru_cache(maxsize=1)
 def _planned() -> _Facts:
     """Numbers of the accepted targets and process facts, for plans."""
     pack = evidence.load_pack()
